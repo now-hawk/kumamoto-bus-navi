@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>くまもとバス・市電ナビ（6社横断・徒歩乗換比較）</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --primary: #d32f2f;
+    --walk: #16a34a;
+    --bg: #f3f4f6;
+    --card: #ffffff;
+    --text: #111827;
+    --sub: #6b7280;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif; }
+  body { background: var(--bg); color: var(--text); height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* ヘッダー */
+  header { background: #111827; color: #fff; padding: 8px 12px; flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; }
+  .logo { font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .badge-6 { background: #ef4444; font-size: 10px; padding: 2px 6px; border-radius: 99px; font-weight: bold; }
+  .clock-now { font-size: 12px; color: #d1d5db; font-variant-numeric: tabular-nums; }
+
+  /* 検索条件バー */
+  .search-bar { background: #fff; padding: 8px 12px; border-bottom: 1px solid #e5e7eb; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; z-index: 1500; }
+  .route-inputs { display: flex; align-items: center; gap: 6px; }
+  .input-wrap { flex: 1; position: relative; }
+  .input-label { font-size: 10px; color: var(--sub); position: absolute; top: 4px; left: 8px; pointer-events: none; }
+  .stop-input { width: 100%; background: #f9fafb; border: 1px solid #d1d5db; border-radius: 6px; padding: 18px 26px 5px 8px; font-size: 13px; font-weight: bold; color: var(--text); outline: none; }
+  .stop-input:focus { border-color: #2563eb; background: #fff; }
+  .clear-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: #e5e7eb; border: none; border-radius: 50%; width: 18px; height: 18px; font-size: 11px; color: #4b5563; cursor: pointer; display: none; }
+  
+  .swap-btn { background: #fff; border: 1px solid #d1d5db; border-radius: 50%; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 14px; cursor: pointer; flex-shrink: 0; }
+  
+  /* オートコンプリート候補 */
+  .suggestions { position: absolute; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid #d1d5db; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); max-height: 220px; overflow-y: auto; z-index: 3000; display: none; }
+  .sug-item { padding: 8px 10px; border-bottom: 1px solid #f3f4f6; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+  .sug-item:active { background: #eff6ff; }
+  .sug-agencies { font-size: 10px; color: var(--sub); }
+
+  .filter-row { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+  .walk-toggle { display: flex; align-items: center; gap: 5px; color: var(--walk); font-weight: bold; cursor: pointer; }
+  .gps-btn { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: bold; cursor: pointer; }
+
+  /* 上半分：地図エリア */
+  #map-container { height: 38%; position: relative; flex-shrink: 0; }
+  #map { width: 100%; height: 100%; z-index: 1; }
+  .map-legend { position: absolute; bottom: 8px; left: 8px; z-index: 1000; background: rgba(255,255,255,0.92); padding: 4px 8px; border-radius: 6px; font-size: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.2); display: flex; gap: 8px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; }
+
+  /* 下半分：リストエリア */
+  .list-container { flex: 1; overflow-y: auto; padding: 10px 12px 64px; display: flex; flex-direction: column; gap: 8px; }
+  .list-header { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--sub); }
+  .status-msg { text-align: center; padding: 30px 16px; color: var(--sub); font-size: 13px; line-height: 1.6; }
+
+  /* 検索結果カード */
+  .bus-card { background: var(--card); border-radius: 10px; padding: 10px 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); border: 2px solid transparent; transition: all 0.12s; cursor: pointer; }
+  .bus-card.selected { border-color: var(--primary); background: #fffafa; }
+  .bus-card.walk-recommended { border-left: 5px solid var(--walk); }
+
+  .card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .badge-group { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .badge-fast { background: #fef3c7; color: #b45309; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
+  .badge-walk { background: #dcfce7; color: var(--walk); font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
+  .badge-direct { background: #e0f2fe; color: #0369a1; font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px; }
+  .fare-tag { font-size: 14px; font-weight: 800; color: var(--text); }
+  .fare-tag span { font-size: 10px; font-weight: normal; color: var(--sub); }
+
+  .time-row { display: flex; align-items: baseline; gap: 8px; margin: 3px 0; }
+  .arrive-in { font-size: 18px; font-weight: 900; color: var(--primary); }
+  .arrive-in.walk-color { color: var(--walk); }
+  .clock-time { font-size: 13px; font-weight: bold; }
+  .dur-tag { font-size: 11px; color: var(--sub); }
+
+  .route-detail { font-size: 12px; color: #374151; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .company-pill { font-size: 10px; padding: 1px 6px; border-radius: 3px; color: #fff; font-weight: bold; }
+  .c-sanko { background: #2563eb; }
+  .c-toshi { background: #0284c7; }
+  .c-dentetsu { background: #16a34a; }
+  .c-kuma { background: #ea580c; }
+  .c-shiden { background: #ca8a04; }
+  .c-train { background: #059669; }
+
+  .walk-guide { margin-top: 6px; padding-top: 5px; border-top: 1px dashed #e5e7eb; font-size: 11px; color: var(--walk); font-weight: bold; display: flex; justify-content: space-between; }
+
+  /* クレジット＆広告枠 */
+  .credit-footer { font-size: 10px; color: #6b7280; text-align: center; padding: 12px 4px; line-height: 1.5; }
+  .credit-footer a { color: #2563eb; text-decoration: none; }
+  .ad-banner { position: fixed; bottom: 0; left: 0; right: 0; height: 50px; background: #f9fafb; border-top: 1px solid #d1d5db; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #6b7280; z-index: 2000; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">🚌🚋 くまもと6社横断ナビ <span class="badge-6">本番版</span></div>
+  <div class="clock-now" id="nowClock">--:--</div>
+</header>
+
+<div class="search-bar">
+  <div class="route-inputs">
+    <div class="input-wrap">
+      <span class="input-label">出発地（バス停・電停・駅）</span>
+      <input type="text" id="originInput" class="stop-input" placeholder="例: 通町筋" autocomplete="off" oninput="onTypeStop('origin')" onfocus="onTypeStop('origin')">
+      <button class="clear-btn" id="originClear" onclick="clearInput('origin')">×</button>
+      <div class="suggestions" id="originSug"></div>
+    </div>
+    <button class="swap-btn" onclick="swapStops()" title="入れ替え">⇄</button>
+    <div class="input-wrap">
+      <span class="input-label">目的地（バス停・電停・駅）</span>
+      <input type="text" id="destInput" class="stop-input" placeholder="例: 熊本駅前" autocomplete="off" oninput="onTypeStop('dest')" onfocus="onTypeStop('dest')">
+      <button class="clear-btn" id="destClear" onclick="clearInput('dest')">×</button>
+      <div class="suggestions" id="destSug"></div>
+    </div>
+  </div>
+  <div class="filter-row">
+    <label class="walk-toggle">
+      <input type="checkbox" id="walkCheck" checked onchange="runSearch()">
+      半径500mの別路線（市電・電車含む）も比較
+    </label>
+    <button class="gps-btn" onclick="findNearestStop()">📍現在地から</button>
+  </div>
+</div>
+
+<div id="map-container">
+  <div id="map"></div>
+  <div class="map-legend">
+    <span><i class="dot" style="background:#2563eb;"></i>出発地</span>
+    <span><i class="dot" style="background:#16a34a;"></i>徒歩500m圏内</span>
+    <span><i class="dot" style="background:#dc2626;"></i>目的地</span>
+  </div>
+</div>
+
+<div class="list-container" id="listContainer">
+  <div class="list-header">
+    <span id="resultHeader">データを読み込み中...</span>
+    <span id="timeModeLabel">現在時刻から検索</span>
+  </div>
+  <div id="cardsArea">
+    <div class="status-msg">⏳ 熊本6事業者（産交・都市・電鉄バス・熊本バス・市電・電鉄電車）のデータを読み込んでいます...</div>
+  </div>
+  <div class="credit-footer">
+    公共交通オープンデータ（CC BY 4.0）を利用しています。<br>
+    出典：<a href="https://km.bus-vision.jp/kumamoto/view/opendataKuma.html" target="_blank" rel="noopener">熊本県バス協会・各交通事業者（GTFS-JP）</a><br>
+    ※ダイヤ改正や道路状況により実際の運行と異なる場合があります。
+  </div>
+</div>
+
+<div class="ad-banner">
+  <!-- ここに忍者AdMaxやGoogle AdSenseの広告コードを貼り付けます -->
+  [ 広告スペース（画面下部固定・誤タップ防止） ]
+</div>
+
+<script>
+  let DB = null;
+  let stopGroups = {}; // 停留所名ごとのグループ（同名・複数社まとめ）
+  let originName = "通町筋";
+  let destName = "熊本駅前";
+  let selectedIdx = 0;
+
+  // 地図初期化（熊本市中心部）
+  const map = L.map('map', { zoomControl: false }).setView([32.8020, 130.7105], 15);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; OpenStreetMap'
+  }).addTo(map);
+  let mapLayers = L.layerGroup().addTo(map);
+
+  const createPin = (color, text) => L.divIcon({
+    className: '',
+    html: `<div style="background:${color}; color:#fff; font-weight:bold; font-size:10px; padding:3px 7px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap; transform:translate(-50%,-50%);">${text}</div>`,
+    iconSize: [0, 0]
+  });
+
+  // 現在時刻表示の更新
+  function updateClock() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    document.getElementById('nowClock').textContent = `現在 ${hh}:${mm}`;
+  }
+  setInterval(updateClock, 10000);
+  updateClock();
+
+  // JSONデータの読み込み
+  async function loadData() {
+    try {
+      const res = await fetch('./kumamoto_full_data.json');
+      if (!res.ok) throw new Error('JSON not found');
+      DB = await res.json();
+
+      // 同名停留所をグループ化して検索しやすく整理
+      Object.values(DB.stops).forEach(st => {
+        const cleanName = st.name.trim();
+        if (!stopGroups[cleanName]) {
+          stopGroups[cleanName] = { name: cleanName, ids: [], agencies: new Set(), lat: st.lat, lng: st.lng };
+        }
+        stopGroups[cleanName].ids.push(st.id);
+        stopGroups[cleanName].agencies.add(st.agency);
+      });
+
+      document.getElementById('originInput').value = originName;
+      document.getElementById('destInput').value = destName;
+      document.getElementById('originClear').style.display = 'block';
+      document.getElementById('destClear').style.display = 'block';
+      runSearch();
+    } catch (e) {
+      document.getElementById('cardsArea').innerHTML = `
+        <div class="status-msg">
+          ⚠️ <strong>kumamoto_full_data.json</strong> が見つかりません。<br>
+          GitHubで <code>index.html</code> と同じ場所に <code>kumamoto_full_data.json</code> をアップロードしてください。
+        </div>`;
+      document.getElementById('resultHeader').textContent = "データ未読込";
+    }
+  }
+
+  // 停留所名の入力サジェスト
+  function onTypeStop(type) {
+    if (!DB) return;
+    const input = document.getElementById(type + 'Input');
+    const sugBox = document.getElementById(type + 'Sug');
+    const clearBtn = document.getElementById(type + 'Clear');
+    const q = input.value.trim();
+    clearBtn.style.display = q ? 'block' : 'none';
+
+    if (!q) {
+      sugBox.style.display = 'none';
+      return;
+    }
+
+    const matches = Object.values(stopGroups)
+      .filter(g => g.name.includes(q))
+      .sort((a, b) => (a.name.startsWith(q) ? -1 : 1) - (b.name.startsWith(q) ? -1 : 1))
+      .slice(0, 15);
+
+    if (matches.length === 0) {
+      sugBox.style.display = 'none';
+      return;
+    }
+
+    sugBox.innerHTML = matches.map(m => `
+      <div class="sug-item" onclick="selectStop('${type}', '${m.name.replace(/'/g, "\'")}')">
+        <strong>${m.name}</strong>
+        <span class="sug-agencies">${Array.from(m.agencies).join('・')}</span>
+      </div>
+    `).join('');
+    sugBox.style.display = 'block';
+  }
+
+  function selectStop(type, name) {
+    document.getElementById(type + 'Input').value = name;
+    document.getElementById(type + 'Sug').style.display = 'none';
+    document.getElementById(type + 'Clear').style.display = 'block';
+    if (type === 'origin') originName = name;
+    else destName = name;
+    selectedIdx = 0;
+    runSearch();
+  }
+
+  function clearInput(type) {
+    const input = document.getElementById(type + 'Input');
+    input.value = '';
+    document.getElementById(type + 'Clear').style.display = 'none';
+    document.getElementById(type + 'Sug').style.display = 'none';
+    input.focus();
+  }
+
+  function swapStops() {
+    const tmp = originName;
+    originName = destName;
+    destName = tmp;
+    document.getElementById('originInput').value = originName;
+    document.getElementById('destInput').value = destName;
+    selectedIdx = 0;
+    runSearch();
+  }
+
+  // GPSから最寄りバス停・電停を自動セット
+  function findNearestStop() {
+    if (!DB || !navigator.geolocation) {
+      alert('位置情報機能が利用できません');
+      return;
+    }
+    document.getElementById('resultHeader').textContent = "📍 現在地から最寄りを検索中...";
+    navigator.geolocation.getCurrentPosition(pos => {
+      const { latitude, longitude } = pos.coords;
+      let best = null, minD = Infinity;
+      Object.values(stopGroups).forEach(g => {
+        const d = Math.hypot(g.lat - latitude, g.lng - longitude);
+        if (d < minD) { minD = d; best = g; }
+      });
+      if (best) {
+        selectStop('origin', best.name);
+      }
+    }, () => {
+      alert('位置情報の取得が許可されていません');
+    });
+  }
+
+  function secToClock(sec) {
+    const h = Math.floor(sec / 3600) % 24;
+    const m = Math.floor((sec % 3600) / 60);
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  // メイン検索ロジック（6社横断・500m徒歩比較・重複除外・運賃算出）
+  function runSearch() {
+    if (!DB) return;
+    const origGroup = stopGroups[originName];
+    const destGroup = stopGroups[destName];
+
+    if (!origGroup || !destGroup) {
+      document.getElementById('cardsArea').innerHTML = `<div class="status-msg">出発地と目的地を候補から選択してください。</div>`;
+      return;
+    }
+
+    const includeWalk = document.getElementById('walkCheck').checked;
+    const now = new Date();
+    const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+
+    // 1. 出発対象ストップIDの収集（基準停留所 + 500m圏内）
+    const originCandidates = new Map(); // stopId -> { walkMin, walkDist, baseStop }
+    origGroup.ids.forEach(id => {
+      originCandidates.set(id, { walkMin: 0, walkDist: 0, stop: DB.stops[id] });
+    });
+
+    if (includeWalk) {
+      origGroup.ids.forEach(baseId => {
+        const baseStop = DB.stops[baseId];
+        (baseStop.nearby || []).forEach(nb => {
+          const nbStop = DB.stops[nb.id];
+          if (!nbStop) return;
+          // 同じ名前の停留所（単なるのりば違い等）は徒歩0分扱い、別名なら徒歩時間を設定
+          const isSameName = nbStop.name.trim() === originName;
+          const wMin = isSameName ? 0 : nb.w;
+          const wDist = isSameName ? 0 : nb.d;
+          if (!originCandidates.has(nb.id) || originCandidates.get(nb.id).walkMin > wMin) {
+            originCandidates.set(nb.id, { walkMin: wMin, walkDist: wDist, stop: nbStop });
+          }
+        });
+      });
+    }
+
+    // 2. 到着対象ストップIDの収集（目的地名一致 + 目的地から300m圏内の別名駅/電停）
+    const destCandidates = new Map();
+    destGroup.ids.forEach(id => {
+      destCandidates.set(id, { walkMin: 0, walkDist: 0, stop: DB.stops[id] });
+    });
+    if (includeWalk) {
+      destGroup.ids.forEach(dId => {
+        const dStop = DB.stops[dId];
+        (dStop.nearby || []).forEach(nb => {
+          if (nb.d <= 350 && DB.stops[nb.id]) {
+            const isSame = DB.stops[nb.id].name.trim() === destName;
+            const wMin = isSame ? 0 : nb.w;
+            if (!destCandidates.has(nb.id) || destCandidates.get(nb.id).walkMin > wMin) {
+              destCandidates.set(nb.id, { walkMin: wMin, walkDist: isSame ? 0 : nb.d, stop: DB.stops[nb.id] });
+            }
+          }
+        });
+      });
+    }
+
+    // 3. 全便スキャン＆マッチング
+    const results = [];
+    Object.entries(DB.trips).forEach(([tripId, trip]) => {
+      let bestDep = null;
+      let bestArr = null;
+
+      for (let i = 0; i < trip.s.length; i++) {
+        const [sid, tSec] = trip.s[i];
+        if (originCandidates.has(sid)) {
+          const cand = originCandidates.get(sid);
+          // 徒歩時間を含めて間に合う便のみ
+          if (tSec >= nowSec + cand.walkMin * 60) {
+            if (!bestDep || cand.walkMin < bestDep.cand.walkMin) {
+              bestDep = { idx: i, sid, tSec, cand };
+            }
+          }
+        }
+        if (bestDep && i > bestDep.idx && destCandidates.has(sid)) {
+          const dCand = destCandidates.get(sid);
+          if (!bestArr || dCand.walkMin < bestArr.cand.walkMin) {
+            bestArr = { idx: i, sid, tSec, cand: dCand };
+          }
+        }
+      }
+
+      if (bestDep && bestArr) {
+        const totalArrSec = bestArr.tSec + bestArr.cand.walkMin * 60;
+        const depInMin = Math.max(0, Math.round((bestDep.tSec - nowSec) / 60));
+        const rideMin = Math.max(1, Math.round((bestArr.tSec - bestDep.tSec) / 60));
+
+        // 運賃検索
+        const z1 = bestDep.cand.stop.zone;
+        const z2 = bestArr.cand.stop.zone;
+        let fare = DB.fares[`${z1}>${z2}`] || DB.fares[trip.rk] || null;
+        if (!fare && trip.k === 'shiden') fare = 180; // 市電均一運賃フォールバック
+
+        results.push({
+          tripId,
+          agency: trip.a,
+          key: trip.k,
+          line: trip.l,
+          headsign: trip.h,
+          depStop: bestDep.cand.stop,
+          arrStop: bestArr.cand.stop,
+          walkDepMin: bestDep.cand.walkMin,
+          walkDepDist: bestDep.cand.walkDist,
+          walkArrMin: bestArr.cand.walkMin,
+          walkArrDist: bestArr.cand.walkDist,
+          depSec: bestDep.tSec,
+          arrSec: bestArr.tSec,
+          totalArrSec,
+          depInMin,
+          rideMin,
+          fare
+        });
+      }
+    });
+
+    // 到着が早い順にソート（上位20件）
+    results.sort((a, b) => a.totalArrSec - b.totalArrSec);
+    const topResults = results.slice(0, 20);
+
+    renderCards(topResults, origGroup);
+  }
+
+  function renderCards(list, origGroup) {
+    const area = document.getElementById('cardsArea');
+    const header = document.getElementById('resultHeader');
+
+    if (list.length === 0) {
+      header.textContent = "該当便なし";
+      area.innerHTML = `<div class="status-msg">本日のこれからの時間帯で直通・徒歩圏内の便が見つかりませんでした。<br>別の停留所名でお試しください。</div>`;
+      return;
+    }
+
+    header.textContent = `到着が早い順（上位${list.length}件・タップで地図連動）`;
+    area.innerHTML = '';
+
+    list.forEach((item, idx) => {
+      const totalWalk = item.walkDepMin + item.walkArrMin;
+      const isWalk = totalWalk > 0;
+      const isSelected = idx === selectedIdx;
+
+      const card = document.createElement('div');
+      card.className = `bus-card ${isWalk ? 'walk-recommended' : ''} ${isSelected ? 'selected' : ''}`;
+      card.onclick = () => {
+        selectedIdx = idx;
+        renderCards(list, origGroup);
+      };
+
+      const walkTextParts = [];
+      if (item.walkDepMin > 0) walkTextParts.push(`出発: ${item.depStop.name}まで徒歩${item.walkDepMin}分(${item.walkDepDist}m)`);
+      if (item.walkArrMin > 0) walkTextParts.push(`到着: ${item.arrStop.name}から徒歩${item.walkArrMin}分(${item.walkArrDist}m)`);
+
+      card.innerHTML = `
+        <div class="card-top">
+          <div class="badge-group">
+            ${idx === 0 ? '<span class="badge-fast">⚡ 最速到着</span>' : ''}
+            ${isWalk ? `<span class="badge-walk">🚶 徒歩計${totalWalk}分</span>` : '<span class="badge-direct">📍 そのまま乗車</span>'}
+          </div>
+          <div class="fare-tag">${item.fare ? item.fare + '<span>円</span>' : '<span>運賃照会中</span>'}</div>
+        </div>
+        <div class="time-row">
+          <span class="arrive-in ${isWalk ? 'walk-color' : ''}">あと ${item.depInMin} 分発</span>
+          <span class="clock-time">${secToClock(item.depSec)} → ${secToClock(item.totalArrSec)}着</span>
+          <span class="dur-tag">(乗車${item.rideMin}分)</span>
+        </div>
+        <div class="route-detail">
+          <span class="company-pill c-${item.key}">${item.agency}</span>
+          <strong>${item.depStop.name}</strong> → <strong>${item.arrStop.name}</strong>
+          <span style="color:#6b7280; font-size:11px;">[${item.line} ${item.headsign ? item.headsign + '行' : ''}]</span>
+        </div>
+        ${isWalk ? `<div class="walk-guide"><span>💡 ${walkTextParts.join(' ／ ')}</span><span>地図表示 ›</span></div>` : ''}
+      `;
+      area.appendChild(card);
+
+      if (isSelected) {
+        updateMap(item, origGroup);
+      }
+    });
+  }
+
+  function updateMap(item, origGroup) {
+    mapLayers.clearLayers();
+    const points = [];
+
+    // 基準出発地
+    L.marker([origGroup.lat, origGroup.lng], { icon: createPin('#2563eb', `基準: ${originName}`) }).addTo(mapLayers);
+    points.push([origGroup.lat, origGroup.lng]);
+
+    // 半径500mサークル
+    L.circle([origGroup.lat, origGroup.lng], {
+      radius: 500, color: '#16a34a', weight: 1, fillColor: '#16a34a', fillOpacity: 0.05, dashArray: '4 4'
+    }).addTo(mapLayers);
+
+    // 実際の乗車バス停（徒歩がある場合）
+    if (item.walkDepMin > 0) {
+      L.marker([item.depStop.lat, item.depStop.lng], { icon: createPin('#16a34a', `乗車: ${item.depStop.name}`) }).addTo(mapLayers);
+      L.polyline([[origGroup.lat, origGroup.lng], [item.depStop.lat, item.depStop.lng]], {
+        color: '#16a34a', weight: 4, dashArray: '6, 8'
+      }).addTo(mapLayers);
+      points.push([item.depStop.lat, item.depStop.lng]);
+    }
+
+    // 降車バス停・目的地
+    L.marker([item.arrStop.lat, item.arrStop.lng], { icon: createPin('#dc2626', `降車: ${item.arrStop.name}`) }).addTo(mapLayers);
+    points.push([item.arrStop.lat, item.arrStop.lng]);
+
+    // ルート概要線
+    L.polyline([[item.depStop.lat, item.depStop.lng], [item.arrStop.lat, item.arrStop.lng]], {
+      color: '#2563eb', weight: 3, opacity: 0.6
+    }).addTo(mapLayers);
+
+    if (points.length >= 2) {
+      map.fitBounds(L.latLngBounds(points), { padding: [35, 35], maxZoom: 16 });
+    }
+  }
+
+  // 外側タップで候補リストを閉じる
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.input-wrap')) {
+      document.getElementById('originSug').style.display = 'none';
+      document.getElementById('destSug').style.display = 'none';
+    }
+  });
+
+  loadData();
+</script>
+</body>
+</html>
