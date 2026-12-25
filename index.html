@@ -458,21 +458,26 @@
     }
     document.getElementById('resultHeader').textContent = '📍 現在地から最寄りを検索中...';
     navigator.geolocation.getCurrentPosition(pos => {
-      const { latitude, longitude } = pos.coords;
+      const { latitude, longitude, accuracy } = pos.coords;
       let best = null, minD = Infinity;
       for (const c of clusters) {
-        const d = haversineM(latitude, longitude, c.lat, c.lon);
-        if (d < minD) { minD = d; best = c; }
+        // クラスタの中心ではなく、含まれる各のりばとの最短距離で比べる
+        for (const idx of c.stopIdxs) {
+          const st = DB.stops[idx];
+          const d = haversineM(latitude, longitude, st[4], st[5]);
+          if (d < minD) { minD = d; best = c; }
+        }
       }
       if (best) {
-        applySelection('origin', best, `現在地から約${Math.round(minD)}m`);
+        const accNote = accuracy && accuracy > 50 ? `（位置の精度 約${Math.round(accuracy)}m）` : '';
+        applySelection('origin', best, `現在地から約${Math.round(minD)}m${accNote}`);
         selectedIdx = 0;
         runSearch();
       }
     }, () => {
       alert('位置情報の取得が許可されていません');
       runSearch();
-    });
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
   }
 
   // ---- 運行日判定 ----
