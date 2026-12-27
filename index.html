@@ -525,7 +525,7 @@
       const { latitude, longitude, accuracy } = bestPos.coords;
       const ranked = drawGpsOnMap(latitude, longitude, accuracy);
       if (ranked.length) {
-        const accNote = accuracy && accuracy > 50 ? `（位置の精度 約${Math.round(accuracy)}m）` : '';
+        const accNote = accuracy ? `（位置の精度 約${Math.round(accuracy)}m）` : '';
         applySelection('origin', ranked[0].c, `現在地から約${Math.round(ranked[0].d)}m${accNote}`);
         selectedIdx = 0;
         runSearch();
