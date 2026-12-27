@@ -140,6 +140,7 @@
     <span><i class="dot" style="background:#2563eb;"></i>出発地</span>
     <span><i class="dot" style="background:#16a34a;"></i>徒歩500m圏内</span>
     <span><i class="dot" style="background:#dc2626;"></i>目的地</span>
+    <span><i class="dot" style="background:#2563eb;border:2px solid #fff;box-shadow:0 0 0 1px #2563eb;"></i>現在地</span>
   </div>
 </div>
 
@@ -184,6 +185,7 @@
     maxZoom: 18
   }).addTo(map);
   let mapLayers = L.layerGroup().addTo(map);
+  let gpsLayer = L.layerGroup().addTo(map);   // 現在地と近くのバス停（検索結果の描画とは別）
 
   const createPin = (color, text) => L.divIcon({
     className: '',
@@ -451,33 +453,94 @@
     return 2 * r * Math.asin(Math.sqrt(a));
   }
 
+  // 地図上のバス停ピンから選ぶ（ポップアップのボタン）
+  window.selectClusterFromMap = function (clusterId, type) {
+    const c = clusters[clusterId];
+    if (!c) return;
+    applySelection(type, c);
+    selectedIdx = 0;
+    map.closePopup();
+    runSearch();
+  };
+
+  function drawGpsOnMap(latitude, longitude, accuracy) {
+    gpsLayer.clearLayers();
+    // 精度の円（この範囲のどこかにいる、という目安）
+    if (accuracy && accuracy > 20) {
+      L.circle([latitude, longitude], {
+        radius: accuracy, color: '#2563eb', weight: 1, opacity: 0.5,
+        fillColor: '#2563eb', fillOpacity: 0.08
+      }).addTo(gpsLayer);
+    }
+    L.circleMarker([latitude, longitude], {
+      radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1
+    }).addTo(gpsLayer).bindPopup(`現在地${accuracy ? `（精度 約${Math.round(accuracy)}m）` : ''}`);
+
+    // 近い順にバス停を12件、地図上にピンで出す。タップで出発地・目的地にできる
+    const ranked = clusters.map(c => {
+      let d = Infinity;
+      for (const idx of c.stopIdxs) {
+        const st = DB.stops[idx];
+        d = Math.min(d, haversineM(latitude, longitude, st[4], st[5]));
+      }
+      return { c, d };
+    }).sort((a, b) => a.d - b.d).slice(0, 12);
+
+    const bounds = [[latitude, longitude]];
+    ranked.forEach(({ c, d }, i) => {
+      bounds.push([c.lat, c.lon]);
+      const marker = L.marker([c.lat, c.lon], {
+        icon: createPin(i === 0 ? '#16a34a' : '#6b7280', c.name)
+      }).addTo(gpsLayer);
+      marker.bindPopup(
+        `<div style="min-width:160px">` +
+        `<b>${escapeHtml(c.name)}</b>（${escapeHtml(c.municipality)}）<br>` +
+        `現在地から約${Math.round(d)}m<br>` +
+        `<button onclick="selectClusterFromMap(${c.id},'origin')" style="margin:6px 4px 0 0;padding:6px 10px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-weight:bold">出発地にする</button>` +
+        `<button onclick="selectClusterFromMap(${c.id},'dest')" style="margin:6px 0 0;padding:6px 10px;border:0;border-radius:6px;background:#dc2626;color:#fff;font-weight:bold">目的地にする</button>` +
+        `</div>`);
+    });
+    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+    return ranked;
+  }
+
   function findNearestStop() {
     if (!DB || !navigator.geolocation) {
       alert('位置情報機能が利用できません');
       return;
     }
-    document.getElementById('resultHeader').textContent = '📍 現在地から最寄りを検索中...';
-    navigator.geolocation.getCurrentPosition(pos => {
-      const { latitude, longitude, accuracy } = pos.coords;
-      let best = null, minD = Infinity;
-      for (const c of clusters) {
-        // クラスタの中心ではなく、含まれる各のりばとの最短距離で比べる
-        for (const idx of c.stopIdxs) {
-          const st = DB.stops[idx];
-          const d = haversineM(latitude, longitude, st[4], st[5]);
-          if (d < minD) { minD = d; best = c; }
-        }
+    document.getElementById('resultHeader').textContent = '📍 現在地を取得中...';
+    // 最初の1回は粗い位置が返ることがあるため、数秒間見続けて一番精度のよいものを採用する
+    let bestPos = null;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      navigator.geolocation.clearWatch(watchId);
+      if (!bestPos) {
+        alert('位置情報を取得できませんでした。ブラウザの位置情報の許可を確認してください');
+        runSearch();
+        return;
       }
-      if (best) {
+      const { latitude, longitude, accuracy } = bestPos.coords;
+      const ranked = drawGpsOnMap(latitude, longitude, accuracy);
+      if (ranked.length) {
         const accNote = accuracy && accuracy > 50 ? `（位置の精度 約${Math.round(accuracy)}m）` : '';
-        applySelection('origin', best, `現在地から約${Math.round(minD)}m${accNote}`);
+        applySelection('origin', ranked[0].c, `現在地から約${Math.round(ranked[0].d)}m${accNote}`);
         selectedIdx = 0;
         runSearch();
+        // 検索結果の描画で地図が動くため、現在地まわりへ戻す
+        drawGpsOnMap(latitude, longitude, accuracy);
       }
-    }, () => {
-      alert('位置情報の取得が許可されていません');
-      runSearch();
-    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    };
+    const watchId = navigator.geolocation.watchPosition(pos => {
+      if (!bestPos || pos.coords.accuracy < bestPos.coords.accuracy) {
+        bestPos = pos;
+        drawGpsOnMap(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+      }
+      if (pos.coords.accuracy <= 30) finish();
+    }, () => finish(), { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    setTimeout(finish, 6000);
   }
 
   // ---- 運行日判定 ----
