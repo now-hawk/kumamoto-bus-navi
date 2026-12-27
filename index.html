@@ -262,23 +262,7 @@
       + '<style>body{margin:0;text-align:center;}</style></head><body>'
       + '<!-- admax --><script src="' + tagUrl + '"><\/script><!-- admax -->'
       + '
-<div class="gps-help" id="gpsHelp">
-  <div class="gps-help-box">
-    <h3>📍 位置情報を取得できませんでした</h3>
-    <div>このサイトへの位置情報の許可が「許可しない」か「おおよその位置」になっている可能性があります。Webページからはブラウザの設定画面を直接開けないため、次の手順で変更をお願いします。</div>
-    <ol>
-      <li>アドレスバーの左のアイコンをタップ</li>
-      <li>「権限」または「サイトの設定」を開く</li>
-      <li>「位置情報」を「許可」にし、選べる場合は「正確な位置」を選ぶ</li>
-      <li>この画面に戻って「もう一度試す」を押す</li>
-    </ol>
-    <div class="gps-help-btns">
-      <button class="gps-help-close" onclick="hideGpsHelp()">閉じる</button>
-      <button class="gps-help-retry" onclick="hideGpsHelp(); findNearestStop();">もう一度試す</button>
-    </div>
-  </div>
-</div>
-</body></html>';
+      + '</body></html>';
     slot.appendChild(frame);
     return slot;
   }
@@ -914,5 +898,21 @@
 
   loadData();
 </script>
+<div class="gps-help" id="gpsHelp">
+  <div class="gps-help-box">
+    <h3>📍 位置情報を取得できませんでした</h3>
+    <div>このサイトへの位置情報の許可が「許可しない」か「おおよその位置」になっている可能性があります。Webページからはブラウザの設定画面を直接開けないため、次の手順で変更をお願いします。</div>
+    <ol>
+      <li>アドレスバーの左のアイコンをタップ</li>
+      <li>「権限」または「サイトの設定」を開く</li>
+      <li>「位置情報」を「許可」にし、選べる場合は「正確な位置」を選ぶ</li>
+      <li>この画面に戻って「もう一度試す」を押す</li>
+    </ol>
+    <div class="gps-help-btns">
+      <button class="gps-help-close" onclick="hideGpsHelp()">閉じる</button>
+      <button class="gps-help-retry" onclick="hideGpsHelp(); findNearestStop();">もう一度試す</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
