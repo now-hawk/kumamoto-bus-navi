@@ -539,7 +539,22 @@
         drawGpsOnMap(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
       }
       if (pos.coords.accuracy <= 30) finish();
-    }, () => finish(), { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    }, err => {
+      if (bestPos) { finish(); return; }
+      if (err && err.code === 1) {
+        // 許可されていない場合
+        finished = true;
+        navigator.geolocation.clearWatch(watchId);
+        alert('位置情報が許可されていません。アドレスバーの左のアイコンから、このサイトの位置情報を「許可」にしてください');
+        runSearch();
+        return;
+      }
+      // 高精度で取れない場合は、通常の精度で一度だけ試す
+      navigator.geolocation.getCurrentPosition(pos => {
+        if (!bestPos || pos.coords.accuracy < bestPos.coords.accuracy) bestPos = pos;
+        finish();
+      }, () => finish(), { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
     setTimeout(finish, 6000);
   }
 
