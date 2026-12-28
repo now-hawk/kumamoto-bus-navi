@@ -148,7 +148,7 @@
   <div class="filter-row">
     <label class="walk-toggle">
       <input type="checkbox" id="walkCheck" checked onchange="savePrefs();runSearch()">
-      半径500mの別バス停も比較
+      歩いて行ける別バス停も比較
     </label>
     <span class="choice-label">🚶歩く速さ
       <span class="seg" id="paceSeg">
@@ -205,7 +205,7 @@
   </div>
   <div id="bottomAdSlot"></div>
   <div class="credit-footer">
-    直通便と、半径500m以内の別バス停まで歩く場合を、到着が早い順に比べます。<br>
+    直通便と、歩いて行ける別バス停まで歩く場合を、到着が早い順に比べます。<br>
     <a href="https://km.bus-vision.jp/kumamoto/view/opendataKuma.html" target="_blank" rel="noopener">熊本県バス協会のオープンデータページ</a>で公開されたデータ（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）を加工して利用しています。<br>
     データ提供：<a href="https://www.kyusanko.co.jp/sankobus" target="_blank" rel="noopener">産交バス</a>・<a href="https://www.kumamoto-toshibus.co.jp" target="_blank" rel="noopener">熊本都市バス</a>・<a href="https://www.kumamotodentetsu.co.jp/bus" target="_blank" rel="noopener">熊本電鉄バス</a>・<a href="https://www.kuma-bus.co.jp" target="_blank" rel="noopener">熊本バス</a><br>
     路線の線は道路に沿った推定です（© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>、ODbL）。地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a>／市町村判定：国土数値情報（行政区域データ）<br>
@@ -924,6 +924,16 @@
       });
     }
     if (includeWalk) {
+      // 直線800mまで広げて集め、道のり計算のあとで遠いものを外す
+      DB.stops.forEach((st, idx) => {
+        if (cand.has(idx)) return;
+        let best = Infinity;
+        cluster.stopIdxs.forEach(src => {
+          const a = DB.stops[src];
+          best = Math.min(best, haversineM(a[4], a[5], st[4], st[5]));
+        });
+        if (best <= 800) put(idx, Math.max(1, Math.ceil(best / walkSpeed())), Math.round(best));
+      });
       // 同じバス停名の別ののりばが500mの外にあっても候補に入れる
       // （例: 県立劇場前から変電所前の乗車のりばは565mだが、別ののりばは431m）
       const seenClusters = new Set();
@@ -1065,7 +1075,7 @@
       originCand = new Map();
       DB.stops.forEach((st, idx) => {
         const dist = haversineM(gpsOrigin.lat, gpsOrigin.lon, st[4], st[5]);
-        if (includeWalk ? dist <= 500 : stopCluster[idx] === gpsOrigin.nearest.id) {
+        if (includeWalk ? dist <= 800 : stopCluster[idx] === gpsOrigin.nearest.id) {
           originCand.set(idx, {
             walkMin: dist < 40 ? 0 : Math.max(1, Math.ceil(dist / walkSpeed())),
             walkDist: Math.round(dist)
@@ -1097,6 +1107,14 @@
         await correctWalkCandidates(originCand, clusterPoints(selected.origin), false, false);
       }
       await correctWalkCandidates(destCand, clusterPoints(selected.dest), false, true);
+      const prune = candMap => {
+        candMap.forEach((cand, idx) => {
+          if (cand.walkDist > 800) candMap.delete(idx);
+          else if (!cand.walkPath && cand.walkDist > 500) candMap.delete(idx);
+        });
+      };
+      prune(originCand);
+      prune(destCand);
     }
 
     // 乗車できる（パターン, 位置）を集める
