@@ -70,6 +70,15 @@
   .time-row { display: flex; align-items: baseline; gap: 8px; margin: 3px 0; flex-wrap: wrap; }
   .arrive-in { font-size: 18px; font-weight: 900; color: var(--primary); }
   .arrive-in.walk-color { color: var(--walk); }
+  .leave-label { font-size: 10px; font-weight: bold; color: #6b7280; }
+  .leave-in { font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; }
+  .leave-in.ok { color: #16a34a; }
+  .leave-in.soon { color: #d97706; }
+  .leave-in.now { color: #dc2626; }
+  .flow-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 6px 0 2px; background: #e5e7eb; }
+  .flow-bar .seg-walk { background: #86efac; }
+  .flow-bar .seg-ride { background: #2563eb; }
+  .flow-labels { display: flex; justify-content: space-between; font-size: 10px; color: #6b7280; }
   .clock-time { font-size: 13px; font-weight: bold; }
   .dur-tag { font-size: 11px; color: var(--sub); }
 
@@ -562,7 +571,8 @@
       let color = '#9ca3af', badge = '本日終了', leaveText = '';
       if (next) {
         const leaveIn = next.inMin - walkMin;
-        badge = `${next.inMin}分後`;
+        // 地図のバッジは「現在地を出るまであと何分か」
+        badge = leaveIn >= 0 ? `${leaveIn}分` : '今すぐ';
         if (leaveIn >= 1) color = '#16a34a';
         else if (leaveIn >= -3) color = '#d97706';
         leaveText = leaveIn >= 0
@@ -943,19 +953,30 @@
       if (item.walkDepMin > 0) walkTextParts.push(`出発: ${depStop[2]}まで徒歩${item.walkDepMin}分(${item.walkDepDist}m)`);
       if (item.walkArrMin > 0) walkTextParts.push(`到着: ${arrStop[2]}から徒歩${item.walkArrMin}分(${item.walkArrDist}m)`);
 
+      const leaveIn = item.depInMin - item.walkDepMin;
+      const leaveClass = leaveIn >= 5 ? 'ok' : leaveIn >= 1 ? 'soon' : 'now';
+      const leaveText = leaveIn >= 1 ? `あと${leaveIn}分` : '今すぐ出発';
+      const leaveLabel = gpsOrigin ? '現在地を出るまで' : '出発地を出るまで';
+      const flowTotal = Math.max(1, item.walkDepMin + item.rideMin + item.walkArrMin);
+      const seg = (min, cls) => min > 0
+        ? `<div class="${cls}" style="width:${Math.max(4, min / flowTotal * 100)}%"></div>` : '';
+
       card.innerHTML = `
         <div class="card-top">
           <div class="badge-group">
-            ${idx === 0 ? '<span class="badge-fast">⚡ 最速到着</span>' : ''}
+            ${idx === 0 && document.getElementById('sortSelect').value === 'arrival' ? '<span class="badge-fast">⚡ 最速到着</span>' : ''}
             ${isWalk ? `<span class="badge-walk">🚶 徒歩計${totalWalk}分</span>` : '<span class="badge-direct">📍 そのまま乗車</span>'}
             ${item.clipped ? '<span class="badge-clipped">県外へ続く便</span>' : ''}
           </div>
         </div>
         <div class="time-row">
-          <span class="arrive-in ${isWalk ? 'walk-color' : ''}">${formatWait(item.depInMin)}</span>
-          <span class="clock-time">${formatAbs(item.depAbs)} → ${formatAbs(item.totalArr)}着</span>
+          <span class="leave-label">${leaveLabel}</span>
+          <span class="leave-in ${leaveClass}">${leaveText}</span>
+          <span class="clock-time">${formatAbs(item.depAbs)}発 → ${formatAbs(item.totalArr)}着</span>
           <span class="dur-tag">(乗車${item.rideMin}分)</span>
         </div>
+        <div class="flow-bar">${seg(item.walkDepMin, 'seg-walk')}${seg(item.rideMin, 'seg-ride')}${seg(item.walkArrMin, 'seg-walk')}</div>
+        <div class="flow-labels"><span>${item.walkDepMin > 0 ? `徒歩${item.walkDepMin}分` : '乗車'}</span><span>乗車${item.rideMin}分</span><span>${item.walkArrMin > 0 ? `徒歩${item.walkArrMin}分` : '到着'}</span></div>
         <div class="route-detail">
           <span class="company-pill c-${item.key}">${escapeHtml(item.agency)}</span>
           <strong>${escapeHtml(stopNameWithMuni(item.depStopIdx, selected.origin))}</strong> → <strong>${escapeHtml(stopNameWithMuni(item.arrStopIdx, selected.dest))}</strong>
