@@ -639,7 +639,7 @@
         }
       });
     });
-    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+    if (!(selected.dest && allResults.length)) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
     return ranked;
   }
 
