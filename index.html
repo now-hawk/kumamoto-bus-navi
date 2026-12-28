@@ -548,7 +548,7 @@
     return { ...best, inMin: Math.max(0, Math.round((best.depAbs - baseSec) / 60)) };
   }
 
-  function drawGpsOnMap(latitude, longitude, accuracy) {
+  function drawGpsOnMap(latitude, longitude, accuracy, centerLabel) {
     gpsLayer.clearLayers();
     // 精度の円（この範囲のどこかにいる、という目安）
     if (accuracy && accuracy > 20) {
@@ -557,9 +557,12 @@
         fillColor: '#2563eb', fillOpacity: 0.08
       }).addTo(gpsLayer);
     }
+    L.circle([latitude, longitude], {
+      radius: 500, color: '#16a34a', weight: 1, fillColor: '#16a34a', fillOpacity: 0.05, dashArray: '4 4'
+    }).addTo(gpsLayer);
     L.circleMarker([latitude, longitude], {
       radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1
-    }).addTo(gpsLayer).bindPopup(`現在地${accuracy ? `（精度 約${Math.round(accuracy)}m）` : ''}`);
+    }).addTo(gpsLayer).bindPopup(`${centerLabel || '現在地'}${accuracy ? `（精度 約${Math.round(accuracy)}m）` : ''}`);
 
     // 近い順にバス停を12件、地図上にピンで出す。タップで出発地・目的地にできる
     let ranked = clusters.map(c => {
@@ -595,7 +598,7 @@
       // 現在地を出るまでの余裕で色を決める
       let color = '#9ca3af', badge = (selected.dest && allResults.length) ? 'なし' : '本日終了', leaveText = '';
       if (next) {
-        const leaveIn = next.inMin - walkMin;
+        const leaveIn = next.inMin - (destResult ? destResult.walkDepMin : walkMin);
         // 地図のバッジは「現在地を出るまであと何分か」
         badge = leaveIn >= 0 ? `${leaveIn}分` : '今すぐ';
         if (leaveIn >= 1) color = '#16a34a';
@@ -959,6 +962,7 @@
     if (selectedIdx >= lastResults.length) selectedIdx = 0;
     renderCards({ y, m, d, hh, mm });
     if (gpsOrigin) drawGpsOnMap(gpsOrigin.lat, gpsOrigin.lon, gpsOrigin.accuracy);
+    else if (selected.origin) drawGpsOnMap(selected.origin.lat, selected.origin.lon, null, selected.origin.name);
   }
 
   function formatAbs(sec) {
