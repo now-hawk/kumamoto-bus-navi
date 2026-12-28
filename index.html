@@ -869,6 +869,11 @@
               }
             }
             if (!bestDest) continue;
+            // 目的地から遠ざかる逆向きの便は出さない
+            const depSt = DB.stops[b.stopIdx];
+            const arrSt = DB.stops[bestDest.stopIdx];
+            if (haversineM(arrSt[4], arrSt[5], selected.dest.lat, selected.dest.lon) >=
+                haversineM(depSt[4], depSt[5], selected.dest.lat, selected.dest.lon)) continue;
             const result = {
               tripIdx,
               agencyIdx: trip[0],
