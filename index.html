@@ -228,8 +228,8 @@
   const createStopPin = (color, name, badge) => L.divIcon({
     className: '',
     html: `<div style="display:inline-block; width:max-content; text-align:center; transform:translate(-50%,-50%);">` +
-      `<div style="background:${color}; color:#fff; font-weight:bold; font-size:12px; font-variant-numeric:tabular-nums; min-width:52px; box-sizing:border-box; padding:2px 8px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap;">${escapeHtml(badge)}</div>` +
-      `<div style="color:#1f2937; font-weight:bold; font-size:10px; white-space:nowrap; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;">${escapeHtml(name)}</div></div>`,
+      `<div style="display:inline-block; background:${color}; color:#fff; font-weight:bold; font-size:12px; font-variant-numeric:tabular-nums; min-width:44px; box-sizing:border-box; padding:2px 8px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap;">${escapeHtml(badge)}</div>` +
+      `<div style="color:#1f2937; font-weight:bold; font-size:10px; white-space:nowrap; max-width:84px; overflow:hidden; text-overflow:ellipsis; margin:0 auto; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;">${escapeHtml(name)}</div></div>`,
     iconSize: [0, 0]
   });
 
@@ -560,7 +560,7 @@
         d = Math.min(d, haversineM(latitude, longitude, st[4], st[5]));
       }
       return { c, d };
-    }).sort((a, b) => a.d - b.d).slice(0, 12);
+    }).sort((a, b) => a.d - b.d).slice(0, 8);
 
     const bounds = [[latitude, longitude]];
     ranked.forEach(({ c, d }) => {
