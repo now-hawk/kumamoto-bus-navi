@@ -1214,8 +1214,8 @@
             const curWalkDist = cur ? cur.walkDepDist + cur.walkArrDist : Infinity;
             if (!cur || result.totalArr < cur.totalArr ||
                 (result.totalArr === cur.totalArr && walkTotal < cur.walkDepMin + cur.walkArrMin) ||
-                (result.totalArr === cur.totalArr && walkTotal === cur.walkDepMin + cur.walkArrMin && walkDistTotal < curWalkDist) ||
-                (result.totalArr === cur.totalArr && walkTotal === cur.walkDepMin + cur.walkArrMin && walkDistTotal === curWalkDist && result.depAbs > cur.depAbs)) {
+                (result.totalArr === cur.totalArr && walkTotal === cur.walkDepMin + cur.walkArrMin && result.depAbs > cur.depAbs) ||
+                (result.totalArr === cur.totalArr && walkTotal === cur.walkDepMin + cur.walkArrMin && result.depAbs === cur.depAbs && walkDistTotal < curWalkDist)) {
               bestByTrip.set(key, result);
             }
           }
