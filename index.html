@@ -208,7 +208,7 @@
     直通便と、半径500m以内の別バス停まで歩く場合を、到着が早い順に比べます。<br>
     <a href="https://km.bus-vision.jp/kumamoto/view/opendataKuma.html" target="_blank" rel="noopener">熊本県バス協会のオープンデータページ</a>で公開されたデータ（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）を加工して利用しています。<br>
     データ提供：<a href="https://www.kyusanko.co.jp/sankobus" target="_blank" rel="noopener">産交バス</a>・<a href="https://www.kumamoto-toshibus.co.jp" target="_blank" rel="noopener">熊本都市バス</a>・<a href="https://www.kumamotodentetsu.co.jp/bus" target="_blank" rel="noopener">熊本電鉄バス</a>・<a href="https://www.kuma-bus.co.jp" target="_blank" rel="noopener">熊本バス</a><br>
-    路線の線は道路に沿った推定です（© OpenStreetMap contributors／OSRM）。地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a>／市町村判定：国土数値情報（行政区域データ）<br>
+    路線の線は道路に沿った推定です（© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>、ODbL）。地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a>／市町村判定：国土数値情報（行政区域データ）<br>
     本サイトは個人が運営する非公式サイトです。<br>
     ※当日の便は遅延情報を反映します（約20秒ごとに更新）。遅延は目安で、実際の運行と異なる場合があります。道路状況や運行変更により、実際の運行と異なる場合があります。
   </div>
@@ -1178,77 +1178,60 @@
     }
   }
 
-  // 停留所の位置の都合で生じる小さな周回を取り除く
-  function removeSmallLoops(pts) {
-    const dist = (a, b) => {
-      const dy = (a[0] - b[0]) * 111320;
-      const dx = (a[1] - b[1]) * 111320 * Math.cos(a[0] * Math.PI / 180);
-      return Math.hypot(dx, dy);
-    };
-    let out = pts.slice();
-    let changed = true;
-    while (changed) {
-      changed = false;
-      outer:
-      for (let i = 0; i < out.length; i++) {
-        let path = 0;
-        for (let j = i + 1; j < out.length; j++) {
-          path += dist(out[j - 1], out[j]);
-          if (path > 400) break;
-          if (path > 120 && dist(out[i], out[j]) < 45) {
-            out = out.slice(0, i + 1).concat(out.slice(j));
-            changed = true;
-            break outer;
-          }
-        }
+  // 路線形状: 隣り合う停留所間の道路ルートを事前計算したデータ
+  // (kumamoto_data_routes.json、OpenStreetMap / OSRM バス用プロファイル) を
+  // つないで描く。データがない区間は直線でつなぐ。
+  let routeGeoms = null;
+  let routeGeomsPromise = null;
+  function loadRouteGeoms() {
+    if (!routeGeomsPromise) {
+      routeGeomsPromise = fetch('./kumamoto_data_routes.json')
+        .then(res => { if (!res.ok) throw new Error('routes not found'); return res.json(); })
+        .then(j => { routeGeoms = j.routes || {}; })
+        .catch(() => { routeGeoms = {}; });
+    }
+    return routeGeomsPromise;
+  }
+  function decodePolyline(str) {
+    const pts = [];
+    let index = 0, lat = 0, lon = 0;
+    while (index < str.length) {
+      for (let which = 0; which < 2; which++) {
+        let result = 0, shift = 0, byte;
+        do {
+          byte = str.charCodeAt(index++) - 63;
+          result |= (byte & 0x1f) << shift;
+          shift += 5;
+        } while (byte >= 0x20);
+        const delta = (result & 1) ? ~(result >> 1) : (result >> 1);
+        if (which === 0) lat += delta; else lon += delta;
       }
+      pts.push([lat / 1e5, lon / 1e5]);
     }
-    return out;
+    return pts;
   }
-  function thinWaypoints(pts, eps) {
-    if (pts.length <= 2) return pts;
-    const a = pts[0], b = pts[pts.length - 1];
-    const ax = a[0] * 93000, ay = a[1] * 111320;
-    const bx = b[0] * 93000, by = b[1] * 111320;
-    const len = Math.hypot(bx - ax, by - ay) || 1;
-    let maxD = 0, maxI = 0;
-    pts.forEach((p, i) => {
-      const px = p[0] * 93000, py = p[1] * 111320;
-      const d = Math.abs((by - ay) * px - (bx - ax) * py + bx * ay - by * ax) / len;
-      if (d > maxD) { maxD = d; maxI = i; }
-    });
-    if (maxD <= eps) return [a, b];
-    return thinWaypoints(pts.slice(0, maxI + 1), eps).slice(0, -1)
-      .concat(thinWaypoints(pts.slice(maxI), eps));
-  }
-  const roadCache = new Map();
   async function drawRoadRoute(item, line) {
-    // 途中停留所を通る道路ルートを引く（公式データに路線形状がないため推定）
     const pattern = DB.patterns[item.patternIdx];
-    const coords = [];
-    for (let pos = item.depPos; pos <= item.arrPos; pos++) {
-      const st = DB.stops[patternStopIdx(pattern, pos)];
-      coords.push([st[5], st[4]]);
+    if (!pattern || item.arrPos <= item.depPos) return;
+    await loadRouteGeoms();
+    if (!mapLayers.hasLayer(line)) return;
+    const latlngs = [];
+    for (let pos = item.depPos; pos < item.arrPos; pos++) {
+      const aIdx = patternStopIdx(pattern, pos);
+      const bIdx = patternStopIdx(pattern, pos + 1);
+      const enc = routeGeoms[aIdx + '_' + bIdx];
+      let seg;
+      if (enc) {
+        seg = decodePolyline(enc);
+      } else {
+        const a = DB.stops[aIdx], b = DB.stops[bIdx];
+        seg = [[a[4], a[5]], [b[4], b[5]]];
+      }
+      // 区間の継ぎ目の重複点を取り除いてつなぐ
+      if (latlngs.length && seg.length) seg = seg.slice(1);
+      latlngs.push(...seg);
     }
-    if (coords.length < 2) return;
-    const key = item.patternIdx + '|' + item.depPos + '|' + item.arrPos;
-    let latlngs = roadCache.get(key);
-    if (!latlngs) {
-      // 直線に近い途中停留所は間引く（停留所の位置の都合で遠回りになるのを防ぐ）
-      const thin = thinWaypoints(coords, 150);
-      try {
-        const url = 'https://router.project-osrm.org/route/v1/driving/' +
-          thin.map(c => c[0].toFixed(6) + ',' + c[1].toFixed(6)).join(';') +
-          '?overview=full&geometries=geojson';
-        const res = await fetch(url);
-        if (!res.ok) return;
-        const j = await res.json();
-        if (!j.routes || !j.routes[0]) return;
-        latlngs = removeSmallLoops(j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]));
-        roadCache.set(key, latlngs);
-      } catch (e) { return; }
-    }
-    if (mapLayers.hasLayer(line)) {
+    if (latlngs.length >= 2 && mapLayers.hasLayer(line)) {
       line.setLatLngs(latlngs);
       map.fitBounds(line.getBounds().pad(0.08), { maxZoom: 16 });
     }
