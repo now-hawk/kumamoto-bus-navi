@@ -109,8 +109,8 @@
   .ad-slot iframe { width: 300px; height: 250px; max-width: 100%; border: 0; display: block; margin: 0 auto; }
   .choice-label { font-size:12px; font-weight:700; color:#374151; display:inline-flex; align-items:center; gap:4px; }
   .choice-select { font-size:13px; font-weight:700; color:#1d4ed8; background:#eff6ff; padding:6px 8px; border-radius:999px; border:2px solid #93c5fd; }
-  .seg { display:inline-flex; border-radius:999px; overflow:hidden; border:2px solid #d1d5db; }
-  .seg button { border:0; background:#f3f4f6; color:#6b7280; font-size:12px; font-weight:700; padding:6px 10px; cursor:pointer; }
+  .seg { display:inline-flex; flex:none; border-radius:999px; overflow:hidden; border:2px solid #d1d5db; }
+  .seg button { border:0; background:#f3f4f6; color:#6b7280; font-size:12px; font-weight:700; padding:6px 8px; cursor:pointer; white-space:nowrap; }
   .seg button.on-slow { background:#dcfce7; color:#166534; }
   .seg button.on-normal { background:#dbeafe; color:#1d4ed8; }
   .seg button.on-fast { background:#fee2e2; color:#b91c1c; }
@@ -1161,7 +1161,7 @@
     }
 
     const routeLine = L.polyline([[depStop[4], depStop[5]], [arrStop[4], arrStop[5]]], {
-      color: '#2563eb', weight: 3, opacity: 0.6
+      color: '#e11d48', weight: 4, opacity: 0.85
     }).addTo(mapLayers);
     drawRoadRoute(item, routeLine);
 
