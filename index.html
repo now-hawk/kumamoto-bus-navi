@@ -151,6 +151,9 @@
     <span><i class="dot" style="background:#16a34a;"></i>徒歩500m圏内</span>
     <span><i class="dot" style="background:#dc2626;"></i>目的地</span>
     <span><i class="dot" style="background:#2563eb;border:2px solid #fff;box-shadow:0 0 0 1px #2563eb;"></i>現在地</span>
+    <span><i class="dot" style="background:#16a34a;"></i>歩いて間に合う</span>
+    <span><i class="dot" style="background:#d97706;"></i>急げば間に合う</span>
+    <span><i class="dot" style="background:#9ca3af;"></i>間に合わない</span>
   </div>
 </div>
 
@@ -478,6 +481,39 @@
     runSearch();
   };
 
+  // そのバス停クラスターから乗れる次のバス（時刻表ベース）
+  function nextDeparture(cluster) {
+    const now = new Date();
+    const baseSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    const today = { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate(), dow: now.getDay() };
+    const serviceDates = [
+      { date: addDays(today.y, today.m, today.d, -1), offset: -1 },
+      { date: today, offset: 0 }
+    ].map(sd => ({ ...sd, active: activeServicesFor(sd.date) }));
+    let best = null;
+    for (const stopIdx of cluster.stopIdxs) {
+      for (const [patternIdx, pos] of stopPatternPos[stopIdx]) {
+        if (patternFlag(patternIdx, pos) & 1) continue; // 乗車不可
+        const pattern = DB.patterns[patternIdx];
+        const depSec = patternTimeSec(pattern, pos);
+        for (const tripIdx of patternTrips[patternIdx]) {
+          const trip = DB.trips[tripIdx];
+          for (const sd of serviceDates) {
+            if (!sd.active[trip[2]]) continue;
+            if (sd.offset === -1 && depSec < 86400) continue;
+            const depAbs = sd.offset * 86400 + depSec;
+            if (depAbs < baseSec) continue;
+            if (!best || depAbs < best.depAbs) {
+              best = { depAbs, headsign: DB.headsigns[trip[4]], agency: DB.meta.agencies[trip[0]] };
+            }
+          }
+        }
+      }
+    }
+    if (!best) return null;
+    return { ...best, inMin: Math.max(0, Math.round((best.depAbs - baseSec) / 60)) };
+  }
+
   function drawGpsOnMap(latitude, longitude, accuracy) {
     gpsLayer.clearLayers();
     // 精度の円（この範囲のどこかにいる、という目安）
@@ -502,15 +538,31 @@
     }).sort((a, b) => a.d - b.d).slice(0, 12);
 
     const bounds = [[latitude, longitude]];
-    ranked.forEach(({ c, d }, i) => {
+    ranked.forEach(({ c, d }) => {
       bounds.push([c.lat, c.lon]);
+      const walkMin = d < 40 ? 0 : Math.max(1, Math.ceil(d / 80));
+      const next = nextDeparture(c);
+      // 現在地を出るまでの余裕で色を決める
+      let color = '#9ca3af', badge = '本日終了', leaveText = '';
+      if (next) {
+        const leaveIn = next.inMin - walkMin;
+        badge = `あと${next.inMin}分`;
+        if (leaveIn >= 1) color = '#16a34a';
+        else if (leaveIn >= -3) color = '#d97706';
+        leaveText = leaveIn >= 0
+          ? `現在地を出るまであと${leaveIn}分`
+          : `出る時刻を${-leaveIn}分過ぎています。急げば間に合うかもしれません`;
+      }
       const marker = L.marker([c.lat, c.lon], {
-        icon: createPin(i === 0 ? '#16a34a' : '#6b7280', c.name)
+        icon: createPin(color, `${c.name} ${badge}`)
       }).addTo(gpsLayer);
       marker.bindPopup(
-        `<div style="min-width:160px">` +
+        `<div style="min-width:180px">` +
         `<b>${escapeHtml(c.name)}</b>（${escapeHtml(c.municipality)}）<br>` +
-        `現在地から約${Math.round(d)}m<br>` +
+        `現在地から約${Math.round(d)}m・徒歩${walkMin}分<br>` +
+        (next
+          ? `次のバス: あと${next.inMin}分（${escapeHtml(next.agency)}${next.headsign ? ' ' + escapeHtml(next.headsign) + '行' : ''}）<br><b>${escapeHtml(leaveText)}</b><br>`
+          : `本日のバスは終了しています<br>`) +
         `<button onclick="selectClusterFromMap(${c.id},'origin')" style="margin:6px 4px 0 0;padding:6px 10px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-weight:bold">出発地にする</button>` +
         `<button onclick="selectClusterFromMap(${c.id},'dest')" style="margin:6px 0 0;padding:6px 10px;border:0;border-radius:6px;background:#dc2626;color:#fff;font-weight:bold">目的地にする</button>` +
         `</div>`);
