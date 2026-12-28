@@ -44,6 +44,9 @@
   .filter-row { display: flex; justify-content: space-between; align-items: center; font-size: 11px; gap: 6px; flex-wrap: wrap; }
   .walk-toggle { display: flex; align-items: center; gap: 5px; color: var(--walk); font-weight: bold; cursor: pointer; }
   .gps-btn { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: bold; cursor: pointer; }
+  .refresh-btn { background: #2563eb; color: #fff; border: none; padding: 8px 16px; border-radius: 99px; font-size: 13px; font-weight: bold; cursor: pointer; box-shadow: 0 2px 6px rgba(37,99,235,0.35); }
+  .refresh-btn:active { background: #1d4ed8; }
+  .refresh-btn:disabled { background: #93c5fd; box-shadow: none; }
   .datetime-inputs { display: flex; align-items: center; gap: 5px; }
   .datetime-inputs input { font-size: 12px; padding: 2px 4px; }
 
@@ -171,6 +174,7 @@
       <input type="time" id="departTime" onchange="runSearch()">
     </label>
     <button class="gps-btn" onclick="resetDateTime()">現在時刻に戻す</button>
+    <button class="refresh-btn" id="refreshBtn" onclick="refreshLatest()">🔄 最新に更新</button>
   </div>
 </div>
 
@@ -282,6 +286,22 @@
   function resetDateTime() {
     setNowValues();
     runSearch();
+  }
+
+  // 玄関を出る直前に押す想定: 時刻を今に戻し、遅延情報を取り直し、
+  // 現在地起点なら位置も取り直して、同じ目的地・設定のまま再検索する
+  function refreshLatest() {
+    const btn = document.getElementById('refreshBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '更新中...'; }
+    const done = () => { if (btn) { btn.disabled = false; btn.textContent = '🔄 最新に更新'; } };
+    setNowValues();
+    realtime = null;  // 遅延情報のキャッシュを捨てて取り直す
+    if (gpsOrigin || gpsPending) {
+      // 現在地を取り直す。取れなくても前回の現在地のまま検索し直す
+      findNearestStop({ keepPrevious: !!gpsOrigin, onDone: done });
+    } else {
+      runSearch().finally(done);
+    }
   }
 
   // ひらがな→カタカナ、空白除去で検索語をそろえる
@@ -521,55 +541,95 @@
     return 2 * r * Math.asin(Math.sqrt(a));
   }
 
-  // 徒歩の道のり計算（熊本市中心部のみ試作）
-  // OpenStreetMapの歩ける道のグラフ (kumamoto_walk_graph.json) をスマホの中で探索し、
+  // 徒歩の道のり計算（県全域）
+  // OpenStreetMapの歩ける道のグラフを区画（0.025度タイル）ごとに分け、
+  // 出発地／目的地のまわり約1kmぶんだけ読み込んでスマホの中で探索する。
   // 直線距離ではなく実際の道のりで徒歩距離・徒歩分を出す。
-  // 対象範囲外・道に寄せられない・経路がない場合は従来の直線距離のまま。
-  const WALK_GRAPH_BBOX = [32.74, 130.64, 32.86, 130.80]; // latmin, lonmin, latmax, lonmax
+  // 道に寄せられない・経路がない場合は従来の直線距離のまま。
+  const WALK_TILE_DEG = 0.025;
+  const WALK_LOAD_LAT = 0.009;   // 読み込む範囲（緯度方向、約1km）
+  const WALK_LOAD_LON = 0.0105;  // 読み込む範囲（経度方向、約1km）
   const WALK_SNAP_MAX_M = 120;
   const WALK_ROUTE_MAX_M = 2000;
-  let walkGraph = null;
-  let walkGraphPromise = null;
-  const inWalkGraphArea = (lat, lon) =>
-    lat >= WALK_GRAPH_BBOX[0] && lat <= WALK_GRAPH_BBOX[2] &&
-    lon >= WALK_GRAPH_BBOX[1] && lon <= WALK_GRAPH_BBOX[3];
+  const walkTileCache = new Map();  // "i_j" -> Promise<tile|null>
+  const walkGraphCache = new Map(); // タイル集合キー -> 合体済みグラフ
 
-  function loadWalkGraph() {
-    if (!walkGraphPromise) {
-      walkGraphPromise = fetch('./kumamoto_walk_graph.json')
-        .then(res => { if (!res.ok) throw new Error('walk graph not found'); return res.json(); })
-        .then(j => {
-          const n = j.nodes.length / 2;
-          const lat = new Float64Array(n), lon = new Float64Array(n);
-          let la = 0, lo = 0;
-          for (let i = 0; i < n; i++) {
-            la += j.nodes[i * 2]; lo += j.nodes[i * 2 + 1];
-            lat[i] = la / 1e5; lon[i] = lo / 1e5;
-          }
-          const adj = Array.from({ length: n }, () => []);
-          for (let k = 0; k < j.edges.length; k += 2) {
-            const a = j.edges[k], b = a + j.edges[k + 1];
-            const d = haversineM(lat[a], lon[a], lat[b], lon[b]);
-            adj[a].push(b, d);
-            adj[b].push(a, d);
-          }
-          const grid = new Map();
-          for (let i = 0; i < n; i++) {
-            const key = Math.floor(lat[i] / 0.002) + ',' + Math.floor(lon[i] / 0.002);
-            let cell = grid.get(key);
-            if (!cell) { cell = []; grid.set(key, cell); }
-            cell.push(i);
-          }
-          walkGraph = { lat, lon, adj, grid };
-        })
-        .catch(() => { walkGraph = null; });
+  function loadWalkTile(i, j) {
+    const key = i + '_' + j;
+    if (!walkTileCache.has(key)) {
+      walkTileCache.set(key, fetch('./walk/w_' + key + '.json')
+        .then(res => { if (!res.ok) throw new Error('no tile'); return res.json(); })
+        .catch(() => null));  // タイルがない場所（海・山など）は空として扱う
     }
-    return walkGraphPromise;
+    return walkTileCache.get(key);
+  }
+
+  // 指定地点のまわり約1kmにかかるタイルを読み、座標で同一視して1つのグラフに合体する
+  async function loadWalkGraphAround(points) {
+    const tileKeys = new Set();
+    for (const p of points) {
+      const i0 = Math.floor((p.lat - WALK_LOAD_LAT) / WALK_TILE_DEG);
+      const i1 = Math.floor((p.lat + WALK_LOAD_LAT) / WALK_TILE_DEG);
+      const j0 = Math.floor((p.lon - WALK_LOAD_LON) / WALK_TILE_DEG);
+      const j1 = Math.floor((p.lon + WALK_LOAD_LON) / WALK_TILE_DEG);
+      for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) tileKeys.add(i + '_' + j);
+      }
+    }
+    const cacheKey = [...tileKeys].sort().join('|');
+    if (walkGraphCache.has(cacheKey)) return walkGraphCache.get(cacheKey);
+
+    const tiles = await Promise.all([...tileKeys].map(k => {
+      const [i, j] = k.split('_').map(Number);
+      return loadWalkTile(i, j);
+    }));
+    const indexByCoord = new Map();
+    const latArr = [], lonArr = [], adj = [];
+    const nodeIndex = (laE5, loE5) => {
+      const key = laE5 * 100000000 + loE5;
+      let idx = indexByCoord.get(key);
+      if (idx === undefined) {
+        idx = latArr.length;
+        indexByCoord.set(key, idx);
+        latArr.push(laE5 / 1e5);
+        lonArr.push(loE5 / 1e5);
+        adj.push([]);
+      }
+      return idx;
+    };
+    for (const tile of tiles) {
+      if (!tile) continue;
+      const n = tile.nodes.length / 2;
+      const local = new Int32Array(n);
+      let la = 0, lo = 0;
+      for (let i = 0; i < n; i++) {
+        la += tile.nodes[i * 2]; lo += tile.nodes[i * 2 + 1];
+        local[i] = nodeIndex(la, lo);
+      }
+      for (let k = 0; k < tile.edges.length; k += 2) {
+        const a = local[tile.edges[k]], b = local[tile.edges[k] + tile.edges[k + 1]];
+        if (a === b) continue;
+        const d = haversineM(latArr[a], lonArr[a], latArr[b], lonArr[b]);
+        adj[a].push(b, d);
+        adj[b].push(a, d);
+      }
+    }
+    if (!latArr.length) return null;
+    const grid = new Map();
+    for (let i = 0; i < latArr.length; i++) {
+      const key = Math.floor(latArr[i] / 0.002) + ',' + Math.floor(lonArr[i] / 0.002);
+      let cell = grid.get(key);
+      if (!cell) { cell = []; grid.set(key, cell); }
+      cell.push(i);
+    }
+    const graph = { lat: latArr, lon: lonArr, adj, grid };
+    if (walkGraphCache.size > 8) walkGraphCache.clear();
+    walkGraphCache.set(cacheKey, graph);
+    return graph;
   }
 
   // 一番近い道の交点に寄せる。遠すぎる場合は null（直線距離にフォールバック）
-  function snapWalkNode(lat, lon) {
-    const g = walkGraph;
+  function snapWalkNode(g, lat, lon) {
     const ci = Math.floor(lat / 0.002), cj = Math.floor(lon / 0.002);
     let best = null, bestD = Infinity;
     for (let di = -1; di <= 1; di++) {
@@ -586,8 +646,7 @@
   }
 
   // 複数の出発点から道のりを一括計算する
-  function walkDijkstra(seeds) {
-    const g = walkGraph;
+  function walkDijkstra(g, seeds) {
     const n = g.lat.length;
     const dist = new Float64Array(n).fill(Infinity);
     const prev = new Int32Array(n).fill(-1);
@@ -637,30 +696,29 @@
     return { dist, prev, seedOf };
   }
 
-  // 候補停留所の徒歩距離・徒歩分を道のりで置き換える（対象範囲内のみ）
+  // 候補停留所の徒歩距離・徒歩分を道のりで置き換える
   // sourcePoints: 歩き始める地点（現在地、または出発地/目的地クラスタの停留所）
   // zeroThreshold: 40m未満を徒歩0分とするか（現在地起点のみ）
   // reversePath: 経路の向きを逆にするか（目的地側は目的地から計算するため）
   async function correctWalkCandidates(candMap, sourcePoints, zeroThreshold, reversePath) {
-    if (!sourcePoints.length || !sourcePoints.every(p => inWalkGraphArea(p.lat, p.lon))) return;
+    if (!sourcePoints.length) return;
     const targets = [];
     candMap.forEach((cand, stopIdx) => {
-      const st = DB.stops[stopIdx];
-      if (cand.walkDist > 0 && inWalkGraphArea(st[4], st[5])) targets.push(stopIdx);
+      if (cand.walkDist > 0) targets.push(stopIdx);
     });
     if (!targets.length) return;
-    await loadWalkGraph();
-    if (!walkGraph) return;
+    const g = await loadWalkGraphAround(sourcePoints);
+    if (!g) return;
     const seeds = [];
     for (const p of sourcePoints) {
-      const snap = snapWalkNode(p.lat, p.lon);
+      const snap = snapWalkNode(g, p.lat, p.lon);
       if (snap) seeds.push({ ...snap, point: [p.lat, p.lon] });
     }
     if (!seeds.length) return;
-    const run = walkDijkstra(seeds);
+    const run = walkDijkstra(g, seeds);
     for (const stopIdx of targets) {
       const st = DB.stops[stopIdx];
-      const snap = snapWalkNode(st[4], st[5]);
+      const snap = snapWalkNode(g, st[4], st[5]);
       if (!snap) continue;
       const total = run.dist[snap.idx] + snap.dist;
       if (!isFinite(total) || total > WALK_ROUTE_MAX_M) continue;
@@ -668,7 +726,7 @@
       const pts = [];
       let cur = snap.idx;
       while (cur !== -1) {
-        pts.push([walkGraph.lat[cur], walkGraph.lon[cur]]);
+        pts.push([g.lat[cur], g.lon[cur]]);
         cur = run.prev[cur];
       }
       pts.reverse();
@@ -808,9 +866,11 @@
   function showGpsHelp() { document.getElementById('gpsHelp').classList.add('open'); }
   function hideGpsHelp() { document.getElementById('gpsHelp').classList.remove('open'); }
 
-  function findNearestStop() {
+  function findNearestStop(opts) {
+    opts = opts || {};
     if (!DB || !navigator.geolocation) {
       alert('位置情報機能が利用できません');
+      if (opts.onDone) opts.onDone();
       return;
     }
     document.getElementById('resultHeader').textContent = '📍 現在地を取得中...';
@@ -822,8 +882,15 @@
       finished = true;
       navigator.geolocation.clearWatch(watchId);
       if (!bestPos) {
-        showGpsHelp();
-        runSearch();
+        if (opts.keepPrevious && gpsOrigin) {
+          // 更新で位置が取れなかった場合は前回の現在地のまま検索し直す
+          document.getElementById('originLabel').textContent =
+            '現在地を取り直せなかったため、前回の位置で表示しています';
+          runSearch().finally(() => { if (opts.onDone) opts.onDone(); });
+        } else {
+          showGpsHelp();
+          runSearch().finally(() => { if (opts.onDone) opts.onDone(); });
+        }
         return;
       }
       const { latitude, longitude, accuracy } = bestPos.coords;
@@ -838,9 +905,11 @@
         document.getElementById('originLabel').textContent =
           `最寄りは${ranked[0].c.name} 約${Math.round(ranked[0].d)}m（位置の精度 約${Math.round(accuracy || 0)}m）`;
         selectedIdx = 0;
-        runSearch();
+        runSearch().finally(() => { if (opts.onDone) opts.onDone(); });
         // 検索結果の描画で地図が動くため、現在地まわりへ戻す
         drawGpsOnMap(latitude, longitude, accuracy);
+      } else if (opts.onDone) {
+        opts.onDone();
       }
     };
     const watchId = navigator.geolocation.watchPosition(pos => {
@@ -855,8 +924,13 @@
         // 許可されていない場合
         finished = true;
         navigator.geolocation.clearWatch(watchId);
-        showGpsHelp();
-        runSearch();
+        if (opts.keepPrevious && gpsOrigin) {
+          document.getElementById('originLabel').textContent =
+            '現在地を取り直せなかったため、前回の位置で表示しています';
+        } else {
+          showGpsHelp();
+        }
+        runSearch().finally(() => { if (opts.onDone) opts.onDone(); });
         return;
       }
       // 高精度で取れない場合は、通常の精度で一度だけ試す
@@ -1099,7 +1173,7 @@
     const destCand = buildCandidates(selected.dest, includeWalk);
 
     if (includeWalk) {
-      // 徒歩距離を実際の道のりで計算し直す（熊本市中心部のみ、それ以外は直線距離）
+      // 徒歩距離を実際の道のりで計算し直す（県全域。経路が取れない場合は直線距離）
       const clusterPoints = cluster => cluster.stopIdxs.map(i => ({ lat: DB.stops[i][4], lon: DB.stops[i][5] }));
       if (gpsOrigin) {
         await correctWalkCandidates(originCand, [{ lat: gpsOrigin.lat, lon: gpsOrigin.lon }], true, false);
