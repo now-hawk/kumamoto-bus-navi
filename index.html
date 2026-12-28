@@ -1143,9 +1143,10 @@
 
     if (item.walkDepMin > 0) {
       L.marker([depStop[4], depStop[5]], { icon: createPin('#16a34a', `乗車: ${depStop[2]}`) }).addTo(mapLayers);
-      L.polyline([[orig.lat, orig.lon], [depStop[4], depStop[5]]], {
+      const walkDepLine = L.polyline([[orig.lat, orig.lon], [depStop[4], depStop[5]]], {
         color: '#16a34a', weight: 4, dashArray: '6, 8'
       }).addTo(mapLayers);
+      drawWalkRoute(walkDepLine, [orig.lat, orig.lon], [depStop[4], depStop[5]]);
       points.push([depStop[4], depStop[5]]);
     }
 
@@ -1154,9 +1155,10 @@
 
     if (item.walkArrMin > 0) {
       L.marker([dest.lat, dest.lon], { icon: createPin('#dc2626', `目的地: ${dest.name}`) }).addTo(mapLayers);
-      L.polyline([[arrStop[4], arrStop[5]], [dest.lat, dest.lon]], {
+      const walkArrLine = L.polyline([[arrStop[4], arrStop[5]], [dest.lat, dest.lon]], {
         color: '#16a34a', weight: 4, dashArray: '6, 8'
       }).addTo(mapLayers);
+      drawWalkRoute(walkArrLine, [arrStop[4], arrStop[5]], [dest.lat, dest.lon]);
       points.push([dest.lat, dest.lon]);
     }
 
@@ -1209,6 +1211,26 @@
       pts.push([lat / 1e5, lon / 1e5]);
     }
     return pts;
+  }
+  const walkCache = new Map();
+  async function drawWalkRoute(line, from, to) {
+    const key = from.join(',') + '|' + to.join(',');
+    let latlngs = walkCache.get(key);
+    if (!latlngs) {
+      try {
+        const url = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/' +
+          from[1].toFixed(6) + ',' + from[0].toFixed(6) + ';' +
+          to[1].toFixed(6) + ',' + to[0].toFixed(6) +
+          '?overview=full&geometries=geojson';
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const j = await res.json();
+        if (!j.routes || !j.routes[0]) return;
+        latlngs = j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        walkCache.set(key, latlngs);
+      } catch (e) { return; }
+    }
+    if (mapLayers.hasLayer(line)) line.setLatLngs(latlngs);
   }
   // 停留所の位置の都合で生じる小さな寄り道（行って戻る形）を取り除く
   function removeSpurs(pts) {
