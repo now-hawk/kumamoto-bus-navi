@@ -1210,6 +1210,29 @@
     }
     return pts;
   }
+  // 停留所の位置の都合で生じる小さな寄り道（行って戻る形）を取り除く
+  function removeSpurs(pts) {
+    const dist = (a, b) => Math.hypot((a[0] - b[0]) * 111320, (a[1] - b[1]) * 93000);
+    let out = pts.slice();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      outer:
+      for (let i = 0; i < out.length; i++) {
+        let path = 0;
+        for (let j = i + 1; j < out.length; j++) {
+          path += dist(out[j - 1], out[j]);
+          if (path > 350) break;
+          if (path > 60 && dist(out[i], out[j]) < 40) {
+            out = out.slice(0, i + 1).concat(out.slice(j + 1));
+            changed = true;
+            break outer;
+          }
+        }
+      }
+    }
+    return out;
+  }
   async function drawRoadRoute(item, line) {
     const pattern = DB.patterns[item.patternIdx];
     if (!pattern || item.arrPos <= item.depPos) return;
@@ -1231,8 +1254,9 @@
       if (latlngs.length && seg.length) seg = seg.slice(1);
       latlngs.push(...seg);
     }
-    if (latlngs.length >= 2 && mapLayers.hasLayer(line)) {
-      line.setLatLngs(latlngs);
+    const cleaned = removeSpurs(latlngs);
+    if (cleaned.length >= 2 && mapLayers.hasLayer(line)) {
+      line.setLatLngs(cleaned);
       map.fitBounds(line.getBounds().pad(0.08), { maxZoom: 16 });
     }
   }
