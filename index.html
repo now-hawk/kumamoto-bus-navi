@@ -1378,12 +1378,16 @@
     points.push([arrStop[4], arrStop[5]]);
 
     if (item.walkArrMin > 0) {
-      L.marker([dest.lat, dest.lon], { icon: createPin('#dc2626', `目的地: ${dest.name}`) }).addTo(mapLayers);
-      const walkArrLine = L.polyline([[arrStop[4], arrStop[5]], [dest.lat, dest.lon]], {
+      // 目的地ピンは徒歩経路の終点（実際に歩いて着く場所）に置く
+      const destPoint = item.walkArrPath && item.walkArrPath.length
+        ? item.walkArrPath[item.walkArrPath.length - 1]
+        : [dest.lat, dest.lon];
+      L.marker(destPoint, { icon: createPin('#dc2626', `目的地: ${dest.name}`) }).addTo(mapLayers);
+      const walkArrLine = L.polyline([[arrStop[4], arrStop[5]], destPoint], {
         color: '#16a34a', weight: 4, dashArray: '6, 8'
       }).addTo(mapLayers);
-      drawWalkRoute(walkArrLine, [arrStop[4], arrStop[5]], [dest.lat, dest.lon], item.walkArrPath);
-      points.push([dest.lat, dest.lon]);
+      drawWalkRoute(walkArrLine, [arrStop[4], arrStop[5]], destPoint, item.walkArrPath);
+      points.push(destPoint);
     }
 
     // 途中停留所も含めて縮尺を決める（路線がはみ出さないように）
