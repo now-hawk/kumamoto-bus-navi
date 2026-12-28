@@ -107,6 +107,8 @@
   .ad-slot { background: var(--card); border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin: 8px 0; padding: 6px 0 10px; text-align: center; }
   .ad-label { font-size: 10px; color: var(--sub); margin-bottom: 4px; }
   .ad-slot iframe { width: 300px; height: 250px; max-width: 100%; border: 0; display: block; margin: 0 auto; }
+  .choice-label { font-size:12px; font-weight:700; color:#374151; display:inline-flex; align-items:center; gap:4px; }
+  .choice-select { font-size:13px; font-weight:700; color:#1d4ed8; background:#eff6ff; padding:6px 8px; border-radius:999px; border:2px solid #93c5fd; }
 </style>
 </head>
 <body>
@@ -139,11 +141,11 @@
   </div>
   <div class="filter-row">
     <label class="walk-toggle">
-      <input type="checkbox" id="walkCheck" checked onchange="runSearch()">
+      <input type="checkbox" id="walkCheck" checked onchange="savePrefs();runSearch()">
       半径500mの別バス停も比較
     </label>
-    <label style="font-size:12px;">歩く速さ
-      <select id="walkSpeed" onchange="runSearch()" style="font-size:12px;padding:4px;border-radius:6px;border:1px solid #d1d5db;">
+    <label class="choice-label">🚶歩く速さ
+      <select id="walkSpeed" class="choice-select" onchange="savePrefs();runSearch()">
         <option value="60">ゆっくり</option>
         <option value="80" selected>ふつう</option>
         <option value="100">はやい</option>
@@ -164,10 +166,8 @@
 <div id="map-container">
   <div id="map"></div>
   <div class="map-legend">
-    <span><i class="dot" style="background:#2563eb;"></i>出発地</span>
-    <span><i class="dot" style="background:#16a34a;"></i>徒歩500m圏内</span>
+    <span><i class="dot" style="background:#2563eb;"></i>出発地・現在地</span>
     <span><i class="dot" style="background:#dc2626;"></i>目的地</span>
-    <span><i class="dot" style="background:#2563eb;border:2px solid #fff;box-shadow:0 0 0 1px #2563eb;"></i>現在地</span>
     <span><i class="dot" style="background:#16a34a;"></i>歩いて間に合う</span>
     <span><i class="dot" style="background:#d97706;"></i>急げば間に合う</span>
     <span><i class="dot" style="background:#9ca3af;"></i>間に合わない</span>
@@ -177,12 +177,12 @@
 <div class="list-container" id="listContainer">
   <div class="list-header">
     <span id="resultHeader">データを読み込み中...</span>
-    <select id="sortSelect" onchange="applySort()" style="font-size:12px;padding:4px;border-radius:6px;border:1px solid #d1d5db;">
+    <label class="choice-label">並び順 <select id="sortSelect" class="choice-select" onchange="savePrefs();applySort()">
       <option value="arrival">到着が早い順</option>
       <option value="walk">徒歩が短い順</option>
       <option value="depart">出発が早い順</option>
       <option value="ride">乗車が短い順</option>
-    </select>
+    </select></label>
   </div>
   <div id="cardsArea">
     <div class="status-msg">⏳ 熊本県全域のバス4社（産交・都市・電鉄バス・熊本バス）のデータを読み込んでいます...</div>
@@ -798,6 +798,25 @@
     return sec === null || sec === undefined ? null : Math.round(sec / 60);
   }
 
+  function savePrefs() {
+    try {
+      localStorage.setItem('kbn-prefs', JSON.stringify({
+        sort: document.getElementById('sortSelect').value,
+        pace: document.getElementById('walkSpeed').value,
+        walk: document.getElementById('walkCheck').checked
+      }));
+    } catch (e) {}
+  }
+  function restorePrefs() {
+    try {
+      const p = JSON.parse(localStorage.getItem('kbn-prefs') || 'null');
+      if (!p) return;
+      if (p.sort) document.getElementById('sortSelect').value = p.sort;
+      if (p.pace) document.getElementById('walkSpeed').value = p.pace;
+      if (typeof p.walk === 'boolean') document.getElementById('walkCheck').checked = p.walk;
+    } catch (e) {}
+  }
+
   async function runSearch() {
     if (!DB) return;
     const area = document.getElementById('cardsArea');
@@ -1126,6 +1145,7 @@
     }
   });
 
+  restorePrefs();
   loadData();
 </script>
 <div class="gps-help" id="gpsHelp">
