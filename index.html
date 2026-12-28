@@ -1160,6 +1160,14 @@
       points.push([dest.lat, dest.lon]);
     }
 
+    // 途中停留所も含めて縮尺を決める（路線がはみ出さないように）
+    const pattern = DB.patterns[item.patternIdx];
+    if (pattern) {
+      for (let pos = item.depPos; pos <= item.arrPos; pos++) {
+        const st = DB.stops[patternStopIdx(pattern, pos)];
+        points.push([st[4], st[5]]);
+      }
+    }
     const routeLine = L.polyline([[depStop[4], depStop[5]], [arrStop[4], arrStop[5]]], {
       color: '#e11d48', weight: 4, opacity: 0.85
     }).addTo(mapLayers);
@@ -1198,7 +1206,10 @@
         roadCache.set(key, latlngs);
       } catch (e) { return; }
     }
-    if (mapLayers.hasLayer(line)) line.setLatLngs(latlngs);
+    if (mapLayers.hasLayer(line)) {
+      line.setLatLngs(latlngs);
+      map.fitBounds(line.getBounds().pad(0.08), { maxZoom: 16 });
+    }
   }
 
   document.addEventListener('click', (e) => {
