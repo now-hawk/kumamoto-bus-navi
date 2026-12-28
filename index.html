@@ -1210,9 +1210,12 @@
             const key = tripIdx + '|' + sd.offset;
             const cur = bestByTrip.get(key);
             const walkTotal = result.walkDepMin + result.walkArrMin;
+            const walkDistTotal = result.walkDepDist + result.walkArrDist;
+            const curWalkDist = cur ? cur.walkDepDist + cur.walkArrDist : Infinity;
             if (!cur || result.totalArr < cur.totalArr ||
                 (result.totalArr === cur.totalArr && walkTotal < cur.walkDepMin + cur.walkArrMin) ||
-                (result.totalArr === cur.totalArr && walkTotal === cur.walkDepMin + cur.walkArrMin && result.depAbs < cur.depAbs)) {
+                (result.totalArr === cur.totalArr && walkTotal === cur.walkDepMin + cur.walkArrMin && walkDistTotal < curWalkDist) ||
+                (result.totalArr === cur.totalArr && walkTotal === cur.walkDepMin + cur.walkArrMin && walkDistTotal === curWalkDist && result.depAbs > cur.depAbs)) {
               bestByTrip.set(key, result);
             }
           }
