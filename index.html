@@ -208,7 +208,7 @@
     直通便と、半径500m以内の別バス停まで歩く場合を、到着が早い順に比べます。<br>
     <a href="https://km.bus-vision.jp/kumamoto/view/opendataKuma.html" target="_blank" rel="noopener">熊本県バス協会のオープンデータページ</a>で公開されたデータ（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）を加工して利用しています。<br>
     データ提供：<a href="https://www.kyusanko.co.jp/sankobus" target="_blank" rel="noopener">産交バス</a>・<a href="https://www.kumamoto-toshibus.co.jp" target="_blank" rel="noopener">熊本都市バス</a>・<a href="https://www.kumamotodentetsu.co.jp/bus" target="_blank" rel="noopener">熊本電鉄バス</a>・<a href="https://www.kuma-bus.co.jp" target="_blank" rel="noopener">熊本バス</a><br>
-    地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a>／市町村判定：国土数値情報（行政区域データ）<br>
+    路線の線は道路に沿った推定です（© OpenStreetMap contributors／OSRM）。地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a>／市町村判定：国土数値情報（行政区域データ）<br>
     本サイトは個人が運営する非公式サイトです。<br>
     ※当日の便は遅延情報を反映します（約20秒ごとに更新）。遅延は目安で、実際の運行と異なる場合があります。道路状況や運行変更により、実際の運行と異なる場合があります。
   </div>
@@ -972,6 +972,9 @@
               delayMin: depDelay,
               isReverse,
               depStopIdx: b.stopIdx,
+              depPos: b.pos,
+              arrPos: bestDest.pos,
+              patternIdx,
               arrStopIdx: bestDest.stopIdx,
               walkDepMin: b.walkMin,
               walkDepDist: b.walkDist,
@@ -1157,13 +1160,45 @@
       points.push([dest.lat, dest.lon]);
     }
 
-    L.polyline([[depStop[4], depStop[5]], [arrStop[4], arrStop[5]]], {
+    const routeLine = L.polyline([[depStop[4], depStop[5]], [arrStop[4], arrStop[5]]], {
       color: '#2563eb', weight: 3, opacity: 0.6
     }).addTo(mapLayers);
+    drawRoadRoute(item, routeLine);
 
     if (points.length >= 2) {
       map.fitBounds(L.latLngBounds(points), { padding: [35, 35], maxZoom: 16 });
     }
+  }
+
+  const roadCache = new Map();
+  async function drawRoadRoute(item, line) {
+    // 途中停留所を通る道路ルートを引く（公式データに路線形状がないため推定）
+    const pattern = DB.patterns[item.patternIdx];
+    const coords = [];
+    for (let pos = item.depPos; pos <= item.arrPos; pos++) {
+      const st = DB.stops[patternStopIdx(pattern, pos)];
+      coords.push([st[5], st[4]]);
+    }
+    if (coords.length < 2) return;
+    const key = item.patternIdx + '|' + item.depPos + '|' + item.arrPos;
+    let latlngs = roadCache.get(key);
+    if (!latlngs) {
+      const thin = coords.length > 90
+        ? coords.filter((_, i) => i % Math.ceil(coords.length / 90) === 0 || i === coords.length - 1)
+        : coords;
+      try {
+        const url = 'https://router.project-osrm.org/route/v1/driving/' +
+          thin.map(c => c[0].toFixed(6) + ',' + c[1].toFixed(6)).join(';') +
+          '?overview=full&geometries=geojson';
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const j = await res.json();
+        if (!j.routes || !j.routes[0]) return;
+        latlngs = j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        roadCache.set(key, latlngs);
+      } catch (e) { return; }
+    }
+    if (mapLayers.hasLayer(line)) line.setLatLngs(latlngs);
   }
 
   document.addEventListener('click', (e) => {
