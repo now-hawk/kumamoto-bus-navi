@@ -140,7 +140,7 @@
       <input type="date" id="departDate" onchange="runSearch()">
       <input type="time" id="departTime" onchange="runSearch()">
     </label>
-    <button class="gps-btn" onclick="resetDateTime()">今すぐに戻す</button>
+    <button class="gps-btn" onclick="resetDateTime()">現在時刻に戻す</button>
   </div>
 </div>
 
@@ -184,6 +184,8 @@
   let patternFlags = [];          // patternIdx -> Map(pos -> flags) 1=乗車不可 2=降車不可
   let walkExceptions = new Set(); // "stopIdx>nearbyStopIdx" 徒歩分が導出値+1分の組
   const selected = { origin: null, dest: null };
+  let gpsOrigin = null;      // 現在地起点 {lat, lon, accuracy, nearest}
+  let gpsPending = true;     // 初期状態: 出発地は現在地（目的地選択時に取得）
   let selectedIdx = 0;
   let lastResults = [];
   let lastTotalCount = 0;
@@ -285,10 +287,11 @@
       DB = Object.assign({}, ...parts);
       buildIndexes();
 
-      const origin = clusters.find(c => c.name === '通町筋' && c.municipality === '熊本市');
-      const dest = clusters.find(c => c.name === '熊本駅前' && c.municipality === '熊本市');
-      if (origin) applySelection('origin', origin);
-      if (dest) applySelection('dest', dest);
+      // 初期状態: 出発地は現在地、目的地は空欄。位置情報は目的地を選んだ時点で取得する
+      document.getElementById('originInput').value = '現在地';
+      document.getElementById('originClear').style.display = 'block';
+      document.getElementById('originLabel').textContent = '目的地を選ぶと現在地を取得します';
+      document.getElementById('destLabel').textContent = '候補から選んでください';
       runSearch();
     } catch (e) {
       document.getElementById('cardsArea').innerHTML = `
@@ -419,6 +422,7 @@
   }
 
   function applySelection(type, cluster, extraLabel) {
+    if (type === 'origin') { gpsOrigin = null; gpsPending = false; }
     selected[type] = cluster;
     document.getElementById(type + 'Input').value = cluster.name;
     document.getElementById(type + 'Clear').style.display = 'block';
@@ -439,6 +443,7 @@
     const input = document.getElementById(type + 'Input');
     input.value = '';
     selected[type] = null;
+    if (type === 'origin') { gpsOrigin = null; gpsPending = false; gpsLayer.clearLayers(); }
     document.getElementById(type + 'Label').textContent = '候補から選んでください';
     document.getElementById(type + 'Clear').style.display = 'none';
     document.getElementById(type + 'Sug').style.display = 'none';
@@ -539,8 +544,14 @@
       const { latitude, longitude, accuracy } = bestPos.coords;
       const ranked = drawGpsOnMap(latitude, longitude, accuracy);
       if (ranked.length) {
-        const accNote = accuracy ? `（位置の精度 約${Math.round(accuracy)}m）` : '';
-        applySelection('origin', ranked[0].c, `現在地から約${Math.round(ranked[0].d)}m${accNote}`);
+        // 出発地はバス停ではなく現在地そのものを起点にする
+        gpsOrigin = { lat: latitude, lon: longitude, accuracy, nearest: ranked[0].c };
+        gpsPending = false;
+        selected.origin = ranked[0].c;
+        document.getElementById('originInput').value = '現在地';
+        document.getElementById('originClear').style.display = 'block';
+        document.getElementById('originLabel').textContent =
+          `最寄りは${ranked[0].c.name} 約${Math.round(ranked[0].d)}m（位置の精度 約${Math.round(accuracy || 0)}m）`;
         selectedIdx = 0;
         runSearch();
         // 検索結果の描画で地図が動くため、現在地まわりへ戻す
@@ -634,9 +645,20 @@
     if (!DB) return;
     const area = document.getElementById('cardsArea');
     const header = document.getElementById('resultHeader');
-    if (!selected.origin || !selected.dest) {
-      header.textContent = '出発地と目的地を選んでください';
-      area.innerHTML = '<div class="status-msg">出発地と目的地を候補から選択してください。<br>同名のバス停は市町村名で区別できます。</div>';
+    if (!selected.dest) {
+      header.textContent = '目的地を選んでください';
+      area.innerHTML = '<div class="status-msg">目的地のバス停を候補から選択してください。<br>出発地は現在地から検索します。同名のバス停は市町村名で区別できます。</div>';
+      lastResults = []; lastTotalCount = 0;
+      return;
+    }
+    if (gpsPending && !gpsOrigin) {
+      // 目的地が選ばれた時点で現在地を取得してから検索する
+      findNearestStop();
+      return;
+    }
+    if (!selected.origin) {
+      header.textContent = '出発地を選んでください';
+      area.innerHTML = '<div class="status-msg">出発地のバス停を候補から選択するか、「現在地から」を押してください。</div>';
       lastResults = []; lastTotalCount = 0;
       return;
     }
@@ -651,7 +673,22 @@
     const baseSec = hh * 3600 + mm * 60;
     const includeWalk = document.getElementById('walkCheck').checked;
 
-    const originCand = buildCandidates(selected.origin, includeWalk);
+    let originCand;
+    if (gpsOrigin) {
+      // 現在地から500m以内の全停留所を候補にし、徒歩は現在地から計算する
+      originCand = new Map();
+      DB.stops.forEach((st, idx) => {
+        const dist = haversineM(gpsOrigin.lat, gpsOrigin.lon, st[4], st[5]);
+        if (includeWalk ? dist <= 500 : stopCluster[idx] === gpsOrigin.nearest.id) {
+          originCand.set(idx, {
+            walkMin: dist < 40 ? 0 : Math.max(1, Math.ceil(dist / 80)),
+            walkDist: Math.round(dist)
+          });
+        }
+      });
+    } else {
+      originCand = buildCandidates(selected.origin, includeWalk);
+    }
     const destCand = buildCandidates(selected.dest, includeWalk);
 
     // 乗車できる（パターン, 位置）を集める
@@ -853,7 +890,9 @@
   function updateMap(item) {
     mapLayers.clearLayers();
     const points = [];
-    const orig = selected.origin;
+    const orig = gpsOrigin
+      ? { lat: gpsOrigin.lat, lon: gpsOrigin.lon, name: '現在地' }
+      : selected.origin;
     const dest = selected.dest;
     const depStop = DB.stops[item.depStopIdx];
     const arrStop = DB.stops[item.arrStopIdx];
