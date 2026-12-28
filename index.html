@@ -566,9 +566,18 @@
     ranked.forEach(({ c, d }) => {
       bounds.push([c.lat, c.lon]);
       const walkMin = d < 40 ? 0 : Math.max(1, Math.ceil(d / 80));
-      const next = nextDeparture(c);
+      let next = nextDeparture(c);
+      let destResult = null;
+      if (selected.dest && allResults.length) {
+        destResult = allResults
+          .filter(r => stopCluster[r.depStopIdx] === c.id)
+          .sort((a, b) => a.depAbs - b.depAbs)[0] || null;
+        next = destResult
+          ? { inMin: destResult.depInMin, headsign: destResult.headsign, agency: destResult.agency }
+          : null;
+      }
       // 現在地を出るまでの余裕で色を決める
-      let color = '#9ca3af', badge = '本日終了', leaveText = '';
+      let color = '#9ca3af', badge = (selected.dest && allResults.length) ? 'なし' : '本日終了', leaveText = '';
       if (next) {
         const leaveIn = next.inMin - walkMin;
         // 地図のバッジは「現在地を出るまであと何分か」
@@ -582,16 +591,16 @@
       const marker = L.marker([c.lat, c.lon], {
         icon: createStopPin(color, c.name, badge)
       }).addTo(gpsLayer);
-      marker.bindPopup(
-        `<div style="min-width:180px">` +
-        `<b>${escapeHtml(c.name)}</b>（${escapeHtml(c.municipality)}）<br>` +
-        `現在地から約${Math.round(d)}m・徒歩${walkMin}分<br>` +
-        (next
-          ? `次のバス: あと${next.inMin}分（${escapeHtml(next.agency)}${next.headsign ? ' ' + escapeHtml(next.headsign) + '行' : ''}）<br><b>${escapeHtml(leaveText)}</b><br>`
-          : `本日のバスは終了しています<br>`) +
-        `<button onclick="selectClusterFromMap(${c.id},'origin')" style="margin:6px 4px 0 0;padding:6px 10px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-weight:bold">出発地にする</button>` +
-        `<button onclick="selectClusterFromMap(${c.id},'dest')" style="margin:6px 0 0;padding:6px 10px;border:0;border-radius:6px;background:#dc2626;color:#fff;font-weight:bold">目的地にする</button>` +
-        `</div>`);
+      marker.on('click', () => {
+        if (!destResult) return;
+        const idx = lastResults.indexOf(destResult);
+        if (idx >= 0) {
+          selectedIdx = idx;
+          renderCards(lastSel);
+          const card = document.querySelectorAll('.bus-card')[idx];
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
     });
     map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
     return ranked;
@@ -887,6 +896,7 @@
     sortResults();
     if (selectedIdx >= lastResults.length) selectedIdx = 0;
     renderCards({ y, m, d, hh, mm });
+    if (gpsOrigin) drawGpsOnMap(gpsOrigin.lat, gpsOrigin.lon, gpsOrigin.accuracy);
   }
 
   function formatAbs(sec) {
