@@ -1205,6 +1205,22 @@
     }
     return out;
   }
+  function thinWaypoints(pts, eps) {
+    if (pts.length <= 2) return pts;
+    const a = pts[0], b = pts[pts.length - 1];
+    const ax = a[0] * 93000, ay = a[1] * 111320;
+    const bx = b[0] * 93000, by = b[1] * 111320;
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    let maxD = 0, maxI = 0;
+    pts.forEach((p, i) => {
+      const px = p[0] * 93000, py = p[1] * 111320;
+      const d = Math.abs((by - ay) * px - (bx - ax) * py + bx * ay - by * ax) / len;
+      if (d > maxD) { maxD = d; maxI = i; }
+    });
+    if (maxD <= eps) return [a, b];
+    return thinWaypoints(pts.slice(0, maxI + 1), eps).slice(0, -1)
+      .concat(thinWaypoints(pts.slice(maxI), eps));
+  }
   const roadCache = new Map();
   async function drawRoadRoute(item, line) {
     // 途中停留所を通る道路ルートを引く（公式データに路線形状がないため推定）
@@ -1218,9 +1234,8 @@
     const key = item.patternIdx + '|' + item.depPos + '|' + item.arrPos;
     let latlngs = roadCache.get(key);
     if (!latlngs) {
-      const thin = coords.length > 90
-        ? coords.filter((_, i) => i % Math.ceil(coords.length / 90) === 0 || i === coords.length - 1)
-        : coords;
+      // 直線に近い途中停留所は間引く（停留所の位置の都合で遠回りになるのを防ぐ）
+      const thin = thinWaypoints(coords, 150);
       try {
         const url = 'https://router.project-osrm.org/route/v1/driving/' +
           thin.map(c => c[0].toFixed(6) + ',' + c[1].toFixed(6)).join(';') +
