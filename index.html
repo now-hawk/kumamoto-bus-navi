@@ -521,6 +521,167 @@
     return 2 * r * Math.asin(Math.sqrt(a));
   }
 
+  // 徒歩の道のり計算（熊本市中心部のみ試作）
+  // OpenStreetMapの歩ける道のグラフ (kumamoto_walk_graph.json) をスマホの中で探索し、
+  // 直線距離ではなく実際の道のりで徒歩距離・徒歩分を出す。
+  // 対象範囲外・道に寄せられない・経路がない場合は従来の直線距離のまま。
+  const WALK_GRAPH_BBOX = [32.74, 130.64, 32.86, 130.80]; // latmin, lonmin, latmax, lonmax
+  const WALK_SNAP_MAX_M = 120;
+  const WALK_ROUTE_MAX_M = 2000;
+  let walkGraph = null;
+  let walkGraphPromise = null;
+  const inWalkGraphArea = (lat, lon) =>
+    lat >= WALK_GRAPH_BBOX[0] && lat <= WALK_GRAPH_BBOX[2] &&
+    lon >= WALK_GRAPH_BBOX[1] && lon <= WALK_GRAPH_BBOX[3];
+
+  function loadWalkGraph() {
+    if (!walkGraphPromise) {
+      walkGraphPromise = fetch('./kumamoto_walk_graph.json')
+        .then(res => { if (!res.ok) throw new Error('walk graph not found'); return res.json(); })
+        .then(j => {
+          const n = j.nodes.length / 2;
+          const lat = new Float64Array(n), lon = new Float64Array(n);
+          let la = 0, lo = 0;
+          for (let i = 0; i < n; i++) {
+            la += j.nodes[i * 2]; lo += j.nodes[i * 2 + 1];
+            lat[i] = la / 1e5; lon[i] = lo / 1e5;
+          }
+          const adj = Array.from({ length: n }, () => []);
+          for (let k = 0; k < j.edges.length; k += 2) {
+            const a = j.edges[k], b = a + j.edges[k + 1];
+            const d = haversineM(lat[a], lon[a], lat[b], lon[b]);
+            adj[a].push(b, d);
+            adj[b].push(a, d);
+          }
+          const grid = new Map();
+          for (let i = 0; i < n; i++) {
+            const key = Math.floor(lat[i] / 0.002) + ',' + Math.floor(lon[i] / 0.002);
+            let cell = grid.get(key);
+            if (!cell) { cell = []; grid.set(key, cell); }
+            cell.push(i);
+          }
+          walkGraph = { lat, lon, adj, grid };
+        })
+        .catch(() => { walkGraph = null; });
+    }
+    return walkGraphPromise;
+  }
+
+  // 一番近い道の交点に寄せる。遠すぎる場合は null（直線距離にフォールバック）
+  function snapWalkNode(lat, lon) {
+    const g = walkGraph;
+    const ci = Math.floor(lat / 0.002), cj = Math.floor(lon / 0.002);
+    let best = null, bestD = Infinity;
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        const cell = g.grid.get((ci + di) + ',' + (cj + dj));
+        if (!cell) continue;
+        for (const idx of cell) {
+          const d = haversineM(lat, lon, g.lat[idx], g.lon[idx]);
+          if (d < bestD) { bestD = d; best = idx; }
+        }
+      }
+    }
+    return best !== null && bestD <= WALK_SNAP_MAX_M ? { idx: best, dist: bestD } : null;
+  }
+
+  // 複数の出発点から道のりを一括計算する
+  function walkDijkstra(seeds) {
+    const g = walkGraph;
+    const n = g.lat.length;
+    const dist = new Float64Array(n).fill(Infinity);
+    const prev = new Int32Array(n).fill(-1);
+    const seedOf = new Int32Array(n).fill(-1);
+    const heapD = [], heapV = [];
+    const push = (d, v) => {
+      heapD.push(d); heapV.push(v);
+      let i = heapD.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heapD[p] <= heapD[i]) break;
+        [heapD[p], heapD[i]] = [heapD[i], heapD[p]];
+        [heapV[p], heapV[i]] = [heapV[i], heapV[p]];
+        i = p;
+      }
+    };
+    seeds.forEach((s, si) => {
+      if (s.dist < dist[s.idx]) { dist[s.idx] = s.dist; seedOf[s.idx] = si; push(s.dist, s.idx); }
+    });
+    while (heapD.length) {
+      const d = heapD[0], u = heapV[0];
+      const ld = heapD.pop(), lv = heapV.pop();
+      if (heapD.length) {
+        heapD[0] = ld; heapV[0] = lv;
+        let i = 0;
+        for (;;) {
+          const l = i * 2 + 1, r = l + 1;
+          let m = i;
+          if (l < heapD.length && heapD[l] < heapD[m]) m = l;
+          if (r < heapD.length && heapD[r] < heapD[m]) m = r;
+          if (m === i) break;
+          [heapD[m], heapD[i]] = [heapD[i], heapD[m]];
+          [heapV[m], heapV[i]] = [heapV[i], heapV[m]];
+          i = m;
+        }
+      }
+      if (d > dist[u] || d > WALK_ROUTE_MAX_M) continue;
+      const adj = g.adj[u];
+      for (let k = 0; k < adj.length; k += 2) {
+        const v = adj[k], nd = d + adj[k + 1];
+        if (nd < dist[v]) {
+          dist[v] = nd; prev[v] = u; seedOf[v] = seedOf[u];
+          push(nd, v);
+        }
+      }
+    }
+    return { dist, prev, seedOf };
+  }
+
+  // 候補停留所の徒歩距離・徒歩分を道のりで置き換える（対象範囲内のみ）
+  // sourcePoints: 歩き始める地点（現在地、または出発地/目的地クラスタの停留所）
+  // zeroThreshold: 40m未満を徒歩0分とするか（現在地起点のみ）
+  // reversePath: 経路の向きを逆にするか（目的地側は目的地から計算するため）
+  async function correctWalkCandidates(candMap, sourcePoints, zeroThreshold, reversePath) {
+    if (!sourcePoints.length || !sourcePoints.every(p => inWalkGraphArea(p.lat, p.lon))) return;
+    const targets = [];
+    candMap.forEach((cand, stopIdx) => {
+      const st = DB.stops[stopIdx];
+      if (cand.walkDist > 0 && inWalkGraphArea(st[4], st[5])) targets.push(stopIdx);
+    });
+    if (!targets.length) return;
+    await loadWalkGraph();
+    if (!walkGraph) return;
+    const seeds = [];
+    for (const p of sourcePoints) {
+      const snap = snapWalkNode(p.lat, p.lon);
+      if (snap) seeds.push({ ...snap, point: [p.lat, p.lon] });
+    }
+    if (!seeds.length) return;
+    const run = walkDijkstra(seeds);
+    for (const stopIdx of targets) {
+      const st = DB.stops[stopIdx];
+      const snap = snapWalkNode(st[4], st[5]);
+      if (!snap) continue;
+      const total = run.dist[snap.idx] + snap.dist;
+      if (!isFinite(total) || total > WALK_ROUTE_MAX_M) continue;
+      // 経路の形を復元する
+      const pts = [];
+      let cur = snap.idx;
+      while (cur !== -1) {
+        pts.push([walkGraph.lat[cur], walkGraph.lon[cur]]);
+        cur = run.prev[cur];
+      }
+      pts.reverse();
+      const seed = seeds[run.seedOf[snap.idx]];
+      let path = [seed.point, ...pts, [st[4], st[5]]];
+      if (reversePath) path = path.reverse();
+      const cand = candMap.get(stopIdx);
+      cand.walkDist = Math.round(total);
+      cand.walkMin = zeroThreshold && total < 40 ? 0 : Math.max(1, Math.ceil(total / walkSpeed()));
+      cand.walkPath = path;
+    }
+  }
+
   // 地図上のバス停ピンから選ぶ（ポップアップのボタン）
   window.selectClusterFromMap = function (clusterId, type) {
     const c = clusters[clusterId];
@@ -898,6 +1059,17 @@
     }
     const destCand = buildCandidates(selected.dest, includeWalk);
 
+    if (includeWalk) {
+      // 徒歩距離を実際の道のりで計算し直す（熊本市中心部のみ、それ以外は直線距離）
+      const clusterPoints = cluster => cluster.stopIdxs.map(i => ({ lat: DB.stops[i][4], lon: DB.stops[i][5] }));
+      if (gpsOrigin) {
+        await correctWalkCandidates(originCand, [{ lat: gpsOrigin.lat, lon: gpsOrigin.lon }], true, false);
+      } else {
+        await correctWalkCandidates(originCand, clusterPoints(selected.origin), false, false);
+      }
+      await correctWalkCandidates(destCand, clusterPoints(selected.dest), false, true);
+    }
+
     // 乗車できる（パターン, 位置）を集める
     const patternBoarding = new Map(); // patternIdx -> [{pos, stopIdx, walkMin, walkDist}]
     originCand.forEach((cand, stopIdx) => {
@@ -905,7 +1077,7 @@
         if (patternFlag(patternIdx, pos) & 1) continue; // 乗車不可
         let list = patternBoarding.get(patternIdx);
         if (!list) { list = []; patternBoarding.set(patternIdx, list); }
-        list.push({ pos, stopIdx, walkMin: cand.walkMin, walkDist: cand.walkDist });
+        list.push({ pos, stopIdx, walkMin: cand.walkMin, walkDist: cand.walkDist, walkPath: cand.walkPath || null });
       }
     });
 
@@ -923,7 +1095,7 @@
         const stopIdx = patternStopIdx(pattern, pos);
         const cand = destCand.get(stopIdx);
         if (cand && !(patternFlag(patternIdx, pos) & 2)) { // 降車不可でない
-          destEntries.push({ pos, stopIdx, arrSec: patternTimeSec(pattern, pos), walkMin: cand.walkMin, walkDist: cand.walkDist });
+          destEntries.push({ pos, stopIdx, arrSec: patternTimeSec(pattern, pos), walkMin: cand.walkMin, walkDist: cand.walkDist, walkPath: cand.walkPath || null });
         }
       }
       if (destEntries.length === 0) return;
@@ -980,6 +1152,8 @@
               walkDepDist: b.walkDist,
               walkArrMin: bestDest.walkMin,
               walkArrDist: bestDest.walkDist,
+              walkDepPath: b.walkPath || null,
+              walkArrPath: bestDest.walkPath || null,
               depAbs,
               arrAbs: bestDest.arrAbs,
               totalArr: bestDest.totalArr,
@@ -1146,7 +1320,7 @@
       const walkDepLine = L.polyline([[orig.lat, orig.lon], [depStop[4], depStop[5]]], {
         color: '#16a34a', weight: 4, dashArray: '6, 8'
       }).addTo(mapLayers);
-      drawWalkRoute(walkDepLine, [orig.lat, orig.lon], [depStop[4], depStop[5]]);
+      drawWalkRoute(walkDepLine, [orig.lat, orig.lon], [depStop[4], depStop[5]], item.walkDepPath);
       points.push([depStop[4], depStop[5]]);
     }
 
@@ -1158,7 +1332,7 @@
       const walkArrLine = L.polyline([[arrStop[4], arrStop[5]], [dest.lat, dest.lon]], {
         color: '#16a34a', weight: 4, dashArray: '6, 8'
       }).addTo(mapLayers);
-      drawWalkRoute(walkArrLine, [arrStop[4], arrStop[5]], [dest.lat, dest.lon]);
+      drawWalkRoute(walkArrLine, [arrStop[4], arrStop[5]], [dest.lat, dest.lon], item.walkArrPath);
       points.push([dest.lat, dest.lon]);
     }
 
@@ -1213,7 +1387,11 @@
     return pts;
   }
   const walkCache = new Map();
-  async function drawWalkRoute(line, from, to) {
+  async function drawWalkRoute(line, from, to, graphPath) {
+    if (graphPath && graphPath.length >= 2) {
+      line.setLatLngs(graphPath);
+      return;
+    }
     const key = from.join(',') + '|' + to.join(',');
     let latlngs = walkCache.get(key);
     if (!latlngs) {
