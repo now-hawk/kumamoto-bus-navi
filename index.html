@@ -65,7 +65,8 @@
   .badge-fast { background: #fef3c7; color: #b45309; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
   .badge-walk { background: #dcfce7; color: var(--walk); font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
   .badge-direct { background: #e0f2fe; color: #0369a1; font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px; }
-  .badge-clipped { background: #ede9fe; color: #6d28d9; font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px; }
+  .badge-delay { background:#fef3c7; color:#92400e; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; }
+    .badge-clipped { background: #ede9fe; color: #6d28d9; font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px; }
 
   .time-row { display: flex; align-items: baseline; gap: 8px; margin: 3px 0; flex-wrap: wrap; }
   .arrive-in { font-size: 18px; font-weight: 900; color: var(--primary); }
@@ -193,7 +194,7 @@
     データ提供：<a href="https://www.kyusanko.co.jp/sankobus" target="_blank" rel="noopener">産交バス</a>・<a href="https://www.kumamoto-toshibus.co.jp" target="_blank" rel="noopener">熊本都市バス</a>・<a href="https://www.kumamotodentetsu.co.jp/bus" target="_blank" rel="noopener">熊本電鉄バス</a>・<a href="https://www.kuma-bus.co.jp" target="_blank" rel="noopener">熊本バス</a><br>
     地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a>／市町村判定：国土数値情報（行政区域データ）<br>
     本サイトは個人が運営する非公式サイトです。<br>
-    ※遅延情報はまだ反映されていません。時刻表どおりの案内です。道路状況や運行変更により、実際の運行と異なる場合があります。
+    ※当日の便は遅延情報を反映します（約20秒ごとに更新）。遅延は目安で、実際の運行と異なる場合があります。道路状況や運行変更により、実際の運行と異なる場合があります。
   </div>
 </div>
 
@@ -763,7 +764,38 @@
     renderCards(lastSel);
   }
 
-  function runSearch() {
+  const REALTIME_URL = 'https://kumamoto-bus-realtimec7.naohikog.workers.dev/';
+  const RT_KEYS = ['sanko', 'toshi', 'dentetsu', 'kuma'];
+  let realtime = null; // {at, agencies}
+  async function fetchRealtime() {
+    if (realtime && Date.now() - realtime.at < 30000) return realtime;
+    try {
+      const res = await fetch(REALTIME_URL);
+      if (!res.ok) throw new Error(String(res.status));
+      const j = await res.json();
+      const agencies = {};
+      for (const [k, trips] of Object.entries(j.agencies || {})) {
+        agencies[k] = {};
+        for (const [id, v] of Object.entries(trips)) {
+          agencies[k][id.replace(/_\d{8}$/, '')] = v;
+        }
+      }
+      realtime = { at: Date.now(), agencies };
+    } catch (e) { /* 取得できない場合は時刻表どおり */ }
+    return realtime;
+  }
+  function delayMinFor(trip, stopIdx) {
+    if (!realtime) return null;
+    const agency = realtime.agencies[RT_KEYS[trip[0]]];
+    if (!agency) return null;
+    const info = agency[String(trip[5]).replace(/_\d{8}$/, '')];
+    if (!info) return null;
+    const stopId = DB.stops[stopIdx][1];
+    const sec = (info.stops && stopId in info.stops) ? info.stops[stopId] : info.delay;
+    return sec === null || sec === undefined ? null : Math.round(sec / 60);
+  }
+
+  async function runSearch() {
     if (!DB) return;
     const area = document.getElementById('cardsArea');
     const header = document.getElementById('resultHeader');
@@ -794,6 +826,9 @@
     const [hh, mm] = timeVal.split(':').map(Number);
     const baseSec = hh * 3600 + mm * 60;
     const includeWalk = document.getElementById('walkCheck').checked;
+    const today = new Date();
+    const isToday = y === today.getFullYear() && m === today.getMonth() + 1 && d === today.getDate();
+    if (isToday) await fetchRealtime(); else realtime = null;
 
     let originCand;
     if (gpsOrigin) {
@@ -850,7 +885,8 @@
           for (const b of boardings) {
             const depSec = patternTimeSec(pattern, b.pos);
             if (sd.offset === -1 && (depSec < 86400 || depSec >= 30 * 3600)) continue;
-            const depAbs = sd.offset * 86400 + depSec;
+            const depDelay = isToday && sd.offset === 0 ? delayMinFor(trip, b.stopIdx) : null;
+            const depAbs = sd.offset * 86400 + depSec + (depDelay || 0) * 60;
             if (depAbs < baseSec + b.walkMin * 60) continue; // 徒歩で間に合う便のみ
             // 同じ便が目的地のバス停まで行く場合は、手前で降りて歩く案は出さない。
             // 時刻表上は数分早くなることがあるが、徒歩は直線距離の見積もりで、
@@ -860,7 +896,8 @@
             for (const de of destEntries) {
               if (de.pos <= b.pos) continue;
               if (servesDest && de.walkMin > 0) continue;
-              const arrAbs = sd.offset * 86400 + de.arrSec;
+              const arrDelay = isToday && sd.offset === 0 ? delayMinFor(trip, de.stopIdx) : null;
+              const arrAbs = sd.offset * 86400 + de.arrSec + (arrDelay !== null ? arrDelay : (depDelay || 0)) * 60;
               const totalArr = arrAbs + de.walkMin * 60;
               if (totalArr < depAbs) continue;
               if (!bestDest || totalArr < bestDest.totalArr ||
@@ -882,6 +919,7 @@
               line: DB.routes[trip[3]][1],
               headsign: DB.headsigns[trip[4]],
               clipped: trip[6] === 1,
+              delayMin: depDelay,
               isReverse,
               depStopIdx: b.stopIdx,
               arrStopIdx: bestDest.stopIdx,
@@ -1001,6 +1039,7 @@
             ${idx === 0 && document.getElementById('sortSelect').value === 'arrival' ? '<span class="badge-fast">⚡ 最速到着</span>' : ''}
             ${isWalk ? `<span class="badge-walk">🚶 徒歩計${totalWalk}分</span>` : '<span class="badge-direct">📍 そのまま乗車</span>'}
             ${item.clipped ? '<span class="badge-clipped">県外へ続く便</span>' : ''}
+            ${item.delayMin !== null && item.delayMin !== undefined ? `<span class="badge-delay">${item.delayMin >= 1 ? '約' + item.delayMin + '分遅れ' : '定刻どおり'}</span>` : ''}
           </div>
         </div>
         <div class="time-row">
