@@ -160,7 +160,12 @@
 <div class="list-container" id="listContainer">
   <div class="list-header">
     <span id="resultHeader">データを読み込み中...</span>
-    <span id="timeModeLabel">時刻表で検索</span>
+    <select id="sortSelect" onchange="applySort()" style="font-size:12px;padding:4px;border-radius:6px;border:1px solid #d1d5db;">
+      <option value="arrival">到着が早い順</option>
+      <option value="walk">徒歩が短い順</option>
+      <option value="depart">出発が早い順</option>
+      <option value="ride">乗車が短い順</option>
+    </select>
   </div>
   <div id="cardsArea">
     <div class="status-msg">⏳ 熊本県全域のバス4社（産交・都市・電鉄バス・熊本バス）のデータを読み込んでいます...</div>
@@ -191,6 +196,8 @@
   let gpsPending = true;     // 初期状態: 出発地は現在地（目的地選択時に取得）
   let selectedIdx = 0;
   let lastResults = [];
+  let allResults = [];
+  let lastSel = null;
   let lastTotalCount = 0;
   const serviceCache = new Map(); // dateKey -> Uint8Array
 
@@ -212,7 +219,7 @@
   const createStopPin = (color, name, badge) => L.divIcon({
     className: '',
     html: `<div style="display:inline-block; width:max-content; text-align:center; transform:translate(-50%,-50%);">` +
-      `<div style="background:${color}; color:#fff; font-weight:bold; font-size:12px; padding:2px 8px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap;">${escapeHtml(badge)}</div>` +
+      `<div style="background:${color}; color:#fff; font-weight:bold; font-size:12px; font-variant-numeric:tabular-nums; min-width:52px; box-sizing:border-box; padding:2px 8px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap;">${escapeHtml(badge)}</div>` +
       `<div style="color:#1f2937; font-weight:bold; font-size:10px; white-space:nowrap; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;">${escapeHtml(name)}</div></div>`,
     iconSize: [0, 0]
   });
@@ -555,7 +562,7 @@
       let color = '#9ca3af', badge = '本日終了', leaveText = '';
       if (next) {
         const leaveIn = next.inMin - walkMin;
-        badge = `あと${next.inMin}分`;
+        badge = `${next.inMin}分後`;
         if (leaveIn >= 1) color = '#16a34a';
         else if (leaveIn >= -3) color = '#d97706';
         leaveText = leaveIn >= 0
@@ -700,6 +707,24 @@
       });
     }
     return cand;
+  }
+
+  function sortResults() {
+    const mode = document.getElementById('sortSelect').value;
+    const walk = r => r.walkDepDist + r.walkArrDist;
+    const sorted = [...allResults];
+    if (mode === 'walk') sorted.sort((a, b) => walk(a) - walk(b) || a.totalArr - b.totalArr);
+    else if (mode === 'depart') sorted.sort((a, b) => a.depAbs - b.depAbs || a.totalArr - b.totalArr);
+    else if (mode === 'ride') sorted.sort((a, b) => a.rideMin - b.rideMin || a.totalArr - b.totalArr);
+    else sorted.sort((a, b) => a.totalArr - b.totalArr || walk(a) - walk(b) || a.depAbs - b.depAbs);
+    lastResults = sorted.slice(0, 20);
+  }
+
+  function applySort() {
+    if (!lastSel) return;
+    sortResults();
+    selectedIdx = 0;
+    renderCards(lastSel);
   }
 
   function runSearch() {
@@ -847,7 +872,9 @@
       (a.walkDepMin + a.walkArrMin) - (b.walkDepMin + b.walkArrMin) ||
       a.depAbs - b.depAbs);
     lastTotalCount = results.length;
-    lastResults = results.slice(0, 20);
+    allResults = results;
+    lastSel = { y, m, d, hh, mm };
+    sortResults();
     if (selectedIdx >= lastResults.length) selectedIdx = 0;
     renderCards({ y, m, d, hh, mm });
   }
@@ -888,9 +915,10 @@
       return;
     }
 
+    const sortLabel = document.getElementById('sortSelect').selectedOptions[0].textContent;
     header.textContent = lastTotalCount > lastResults.length
-      ? `${dateLabel}・到着が早い順（全${lastTotalCount}件中 上位${lastResults.length}件）`
-      : `${dateLabel}・到着が早い順（${lastResults.length}件）`;
+      ? `${dateLabel}・${sortLabel}（全${lastTotalCount}件中 上位${lastResults.length}件）`
+      : `${dateLabel}・${sortLabel}（${lastResults.length}件）`;
     area.innerHTML = '';
 
     lastResults.forEach((item, idx) => {
