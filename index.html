@@ -923,6 +923,24 @@
         }
       });
     }
+    if (includeWalk) {
+      // 同じバス停名の別ののりばが500mの外にあっても候補に入れる
+      // （例: 県立劇場前から変電所前の乗車のりばは565mだが、別ののりばは431m）
+      const seenClusters = new Set();
+      [...cand.keys()].forEach(idx => seenClusters.add(stopCluster[idx]));
+      seenClusters.forEach(cid => {
+        if (cid === cluster.id) return;
+        clusters[cid].stopIdxs.forEach(idx => {
+          if (cand.has(idx)) return;
+          let best = Infinity;
+          cluster.stopIdxs.forEach(src => {
+            const a = DB.stops[src], b = DB.stops[idx];
+            best = Math.min(best, haversineM(a[4], a[5], b[4], b[5]));
+          });
+          put(idx, Math.max(1, Math.ceil(best / walkSpeed())), Math.round(best));
+        });
+      });
+    }
     return cand;
   }
 
@@ -1054,6 +1072,17 @@
           });
         }
       });
+      if (includeWalk) {
+        const seenClusters = new Set([...originCand.keys()].map(i => stopCluster[i]));
+        DB.stops.forEach((st, idx) => {
+          if (originCand.has(idx) || !seenClusters.has(stopCluster[idx])) return;
+          const dist = haversineM(gpsOrigin.lat, gpsOrigin.lon, st[4], st[5]);
+          originCand.set(idx, {
+            walkMin: Math.max(1, Math.ceil(dist / walkSpeed())),
+            walkDist: Math.round(dist)
+          });
+        });
+      }
     } else {
       originCand = buildCandidates(selected.origin, includeWalk);
     }
