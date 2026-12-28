@@ -204,7 +204,16 @@
 
   const createPin = (color, text) => L.divIcon({
     className: '',
-    html: `<div style="background:${color}; color:#fff; font-weight:bold; font-size:10px; padding:3px 7px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap; transform:translate(-50%,-50%);">${escapeHtml(text)}</div>`,
+    html: `<div style="display:inline-block; width:max-content; background:${color}; color:#fff; font-weight:bold; font-size:10px; padding:3px 7px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap; transform:translate(-50%,-50%);">${escapeHtml(text)}</div>`,
+    iconSize: [0, 0]
+  });
+
+  // バス停ピン: 分数を大きく、バス停名を小さく下に
+  const createStopPin = (color, name, badge) => L.divIcon({
+    className: '',
+    html: `<div style="display:inline-block; width:max-content; text-align:center; transform:translate(-50%,-50%);">` +
+      `<div style="background:${color}; color:#fff; font-weight:bold; font-size:12px; padding:2px 8px; border-radius:12px; border:2px solid #fff; box-shadow:0 2px 4px rgba(0,0,0,0.35); white-space:nowrap;">${escapeHtml(badge)}</div>` +
+      `<div style="color:#1f2937; font-weight:bold; font-size:10px; white-space:nowrap; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;">${escapeHtml(name)}</div></div>`,
     iconSize: [0, 0]
   });
 
@@ -554,7 +563,7 @@
           : `出る時刻を${-leaveIn}分過ぎています。急げば間に合うかもしれません`;
       }
       const marker = L.marker([c.lat, c.lon], {
-        icon: createPin(color, `${c.name} ${badge}`)
+        icon: createStopPin(color, c.name, badge)
       }).addTo(gpsLayer);
       marker.bindPopup(
         `<div style="min-width:180px">` +
