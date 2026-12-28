@@ -553,14 +553,21 @@
     }).addTo(gpsLayer).bindPopup(`現在地${accuracy ? `（精度 約${Math.round(accuracy)}m）` : ''}`);
 
     // 近い順にバス停を12件、地図上にピンで出す。タップで出発地・目的地にできる
-    const ranked = clusters.map(c => {
+    let ranked = clusters.map(c => {
       let d = Infinity;
       for (const idx of c.stopIdxs) {
         const st = DB.stops[idx];
         d = Math.min(d, haversineM(latitude, longitude, st[4], st[5]));
       }
       return { c, d };
-    }).sort((a, b) => a.d - b.d).slice(0, 8);
+    }).sort((a, b) => a.d - b.d);
+    if (selected.dest && allResults.length) {
+      // 目的地へ行けるバス停だけを出す（カードと一致させる）
+      const okClusters = new Set(allResults.map(r => stopCluster[r.depStopIdx]));
+      ranked = ranked.filter(({ c }) => okClusters.has(c.id)).slice(0, 12);
+    } else {
+      ranked = ranked.slice(0, 8);
+    }
 
     const bounds = [[latitude, longitude]];
     ranked.forEach(({ c, d }) => {
