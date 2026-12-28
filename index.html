@@ -109,6 +109,12 @@
   .ad-slot iframe { width: 300px; height: 250px; max-width: 100%; border: 0; display: block; margin: 0 auto; }
   .choice-label { font-size:12px; font-weight:700; color:#374151; display:inline-flex; align-items:center; gap:4px; }
   .choice-select { font-size:13px; font-weight:700; color:#1d4ed8; background:#eff6ff; padding:6px 8px; border-radius:999px; border:2px solid #93c5fd; }
+  .seg { display:inline-flex; border-radius:999px; overflow:hidden; border:2px solid #d1d5db; }
+  .seg button { border:0; background:#f3f4f6; color:#6b7280; font-size:12px; font-weight:700; padding:6px 10px; cursor:pointer; }
+  .seg button.on-slow { background:#dcfce7; color:#166534; }
+  .seg button.on-normal { background:#dbeafe; color:#1d4ed8; }
+  .seg button.on-fast { background:#fee2e2; color:#b91c1c; }
+  .seg button.on-sort { background:#ede9fe; color:#6d28d9; }
 </style>
 </head>
 <body>
@@ -144,13 +150,18 @@
       <input type="checkbox" id="walkCheck" checked onchange="savePrefs();runSearch()">
       半径500mの別バス停も比較
     </label>
-    <label class="choice-label">🚶歩く速さ
-      <select id="walkSpeed" class="choice-select" onchange="savePrefs();runSearch()">
+    <span class="choice-label">🚶歩く速さ
+      <span class="seg" id="paceSeg">
+        <button type="button" data-v="60" data-c="on-slow" onclick="setPace('60')">ゆっくり</button>
+        <button type="button" data-v="80" data-c="on-normal" onclick="setPace('80')">ふつう</button>
+        <button type="button" data-v="100" data-c="on-fast" onclick="setPace('100')">はやい</button>
+      </span>
+      <select id="walkSpeed" style="display:none">
         <option value="60">ゆっくり</option>
         <option value="80" selected>ふつう</option>
         <option value="100">はやい</option>
       </select>
-    </label>
+    </span>
     <button class="gps-btn" onclick="findNearestStop()">📍現在地から</button>
   </div>
   <div class="filter-row">
@@ -177,12 +188,18 @@
 <div class="list-container" id="listContainer">
   <div class="list-header">
     <span id="resultHeader">データを読み込み中...</span>
-    <label class="choice-label">並び順 <select id="sortSelect" class="choice-select" onchange="savePrefs();applySort()">
+    <span class="seg" id="sortSeg">
+      <button type="button" data-v="arrival" onclick="setSort('arrival')">到着順</button>
+      <button type="button" data-v="walk" onclick="setSort('walk')">徒歩順</button>
+      <button type="button" data-v="depart" onclick="setSort('depart')">出発順</button>
+      <button type="button" data-v="ride" onclick="setSort('ride')">乗車順</button>
+    </span>
+    <select id="sortSelect" style="display:none">
       <option value="arrival">到着が早い順</option>
       <option value="walk">徒歩が短い順</option>
       <option value="depart">出発が早い順</option>
       <option value="ride">乗車が短い順</option>
-    </select></label>
+    </select>
   </div>
   <div id="cardsArea">
     <div class="status-msg">⏳ 熊本県全域のバス4社（産交・都市・電鉄バス・熊本バス）のデータを読み込んでいます...</div>
@@ -798,6 +815,18 @@
     return sec === null || sec === undefined ? null : Math.round(sec / 60);
   }
 
+  function paintSegs() {
+    const pace = document.getElementById('walkSpeed').value;
+    document.querySelectorAll('#paceSeg button').forEach(b => {
+      b.className = b.dataset.v === pace ? b.dataset.c : '';
+    });
+    const sort = document.getElementById('sortSelect').value;
+    document.querySelectorAll('#sortSeg button').forEach(b => {
+      b.className = b.dataset.v === sort ? 'on-sort' : '';
+    });
+  }
+  function setPace(v) { document.getElementById('walkSpeed').value = v; paintSegs(); savePrefs(); runSearch(); }
+  function setSort(v) { document.getElementById('sortSelect').value = v; paintSegs(); savePrefs(); applySort(); }
   function savePrefs() {
     try {
       localStorage.setItem('kbn-prefs', JSON.stringify({
@@ -1146,6 +1175,7 @@
   });
 
   restorePrefs();
+  paintSegs();
   loadData();
 </script>
 <div class="gps-help" id="gpsHelp">
