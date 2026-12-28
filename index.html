@@ -693,9 +693,14 @@
             if (sd.offset === -1 && (depSec < 86400 || depSec >= 30 * 3600)) continue;
             const depAbs = sd.offset * 86400 + depSec;
             if (depAbs < baseSec + b.walkMin * 60) continue; // 徒歩で間に合う便のみ
+            // 同じ便が目的地のバス停まで行く場合は、手前で降りて歩く案は出さない。
+            // 時刻表上は数分早くなることがあるが、徒歩は直線距離の見積もりで、
+            // 利用者には分かりにくい。渋滞が分かっている場合の扱いは将来の課題。
+            const servesDest = destEntries.some(de => de.pos > b.pos && de.walkMin === 0);
             let bestDest = null;
             for (const de of destEntries) {
               if (de.pos <= b.pos) continue;
+              if (servesDest && de.walkMin > 0) continue;
               const arrAbs = sd.offset * 86400 + de.arrSec;
               const totalArr = arrAbs + de.walkMin * 60;
               if (totalArr < depAbs) continue;
