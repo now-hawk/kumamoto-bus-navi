@@ -1178,6 +1178,33 @@
     }
   }
 
+  // 停留所の位置の都合で生じる小さな周回を取り除く
+  function removeSmallLoops(pts) {
+    const dist = (a, b) => {
+      const dy = (a[0] - b[0]) * 111320;
+      const dx = (a[1] - b[1]) * 111320 * Math.cos(a[0] * Math.PI / 180);
+      return Math.hypot(dx, dy);
+    };
+    let out = pts.slice();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      outer:
+      for (let i = 0; i < out.length; i++) {
+        let path = 0;
+        for (let j = i + 1; j < out.length; j++) {
+          path += dist(out[j - 1], out[j]);
+          if (path > 400) break;
+          if (path > 120 && dist(out[i], out[j]) < 45) {
+            out = out.slice(0, i + 1).concat(out.slice(j));
+            changed = true;
+            break outer;
+          }
+        }
+      }
+    }
+    return out;
+  }
   const roadCache = new Map();
   async function drawRoadRoute(item, line) {
     // 途中停留所を通る道路ルートを引く（公式データに路線形状がないため推定）
@@ -1202,7 +1229,7 @@
         if (!res.ok) return;
         const j = await res.json();
         if (!j.routes || !j.routes[0]) return;
-        latlngs = j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        latlngs = removeSmallLoops(j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]));
         roadCache.set(key, latlngs);
       } catch (e) { return; }
     }
